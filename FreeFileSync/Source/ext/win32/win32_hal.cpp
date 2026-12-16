@@ -28,7 +28,7 @@ using namespace fff;
 
 namespace
 {
-std::wstring utf8ToWide(std::string_view s)
+std::wstring utf8ToWide(const std::string& s)
 {
     if (s.empty())
         return {};
@@ -40,7 +40,7 @@ std::wstring utf8ToWide(std::string_view s)
     return w;
 }
 
-Zstring wideToZstring(const wchar_t* w, int len = -1)
+std::string wideToUtf8(const wchar_t* w, int len = -1)
 {
     if (!w || len == 0)
         return {};
@@ -51,7 +51,7 @@ Zstring wideToZstring(const wchar_t* w, int len = -1)
     ::WideCharToMultiByte(CP_UTF8, 0, w, len, s.data(), needed, nullptr, nullptr);
     if (len == -1 && !s.empty() && s.back() == '\0')
         s.pop_back();
-    return Zstring(s.data(), s.size());
+    return s;
 }
 
 time_t fileTimeToUnixTime(const FILETIME& ft)
@@ -67,7 +67,7 @@ time_t fileTimeToUnixTime(const FILETIME& ft)
 
 std::wstring ext::win32::toWin32LongPath(const Zstring& utf8Path)
 {
-    std::wstring w = utf8ToWide(std::string_view(utf8Path.data(), utf8Path.size()));
+    std::wstring w = utf8ToWide(utf8Path);
     for (wchar_t& c : w)
         if (c == L'/') c = L'\\';
 
@@ -164,7 +164,7 @@ void ext::win32::applyDwmTheme(void* hwndRaw, bool isDark)
 }
 
 void ext::win32::scanDirectoryFastW(const Zstring& dirPath,
-                                    AbstractFileSystem::TraverserCallback& cb,
+                                    AFS::TraverserCallback& cb,
                                     std::mutex& cbMtx,
                                     std::vector<Win32ScanSubDir>& outSubDirs)
 {
@@ -193,7 +193,7 @@ void ext::win32::scanDirectoryFastW(const Zstring& dirPath,
             (fd.cFileName[1] == L'\0' || (fd.cFileName[1] == L'.' && fd.cFileName[2] == L'\0')))
             continue;
 
-        const Zstring itemName = wideToZstring(fd.cFileName);
+        const Zstring itemName = wideToUtf8(fd.cFileName);
         const Zstring itemPath = appendPath(dirPath, itemName);
         const bool isReparse   = (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
         const bool isDir       = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
@@ -201,12 +201,12 @@ void ext::win32::scanDirectoryFastW(const Zstring& dirPath,
 
         if (isReparse)
         {
-            AbstractFileSystem::TraverserCallback::HandleLink hl;
+            AFS::TraverserCallback::HandleLink hl;
             {
                 std::lock_guard lk(cbMtx);
                 hl = cb.onSymlink({itemName, modTime});
             }
-            if (hl == AbstractFileSystem::TraverserCallback::HandleLink::follow && isDir)
+            if (hl == AFS::TraverserCallback::HandleLink::follow && isDir)
             {
                 std::lock_guard lk(cbMtx);
                 if (auto subCb = cb.onFolder({itemName, true}))

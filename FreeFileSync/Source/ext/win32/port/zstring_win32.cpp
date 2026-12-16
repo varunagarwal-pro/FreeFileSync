@@ -67,39 +67,3 @@ Zstring getUpperCase(const Zstring& str)
     upper.resize(static_cast<size_t>(written));
     return ffs_win32::wideToZstring(upper);
 }
-
-namespace
-{
-std::weak_ordering compareWide(const Zstring& lhs, const Zstring& rhs, DWORD flags)
-{
-    const Zstring lhsNorm = getUnicodeNormalForm(lhs, UnicodeNormalForm::nfc);
-    const Zstring rhsNorm = getUnicodeNormalForm(rhs, UnicodeNormalForm::nfc);
-    const std::wstring wl = ffs_win32::utf8ToWide(std::string_view(lhsNorm.data(), lhsNorm.size()));
-    const std::wstring wr = ffs_win32::utf8ToWide(std::string_view(rhsNorm.data(), rhsNorm.size()));
-
-    const int cmp = ::CompareStringEx(LOCALE_NAME_INVARIANT, flags,
-                                      wl.data(), static_cast<int>(wl.size()),
-                                      wr.data(), static_cast<int>(wr.size()),
-                                      nullptr, nullptr, 0);
-    if (cmp == CSTR_LESS_THAN)
-        return std::weak_ordering::less;
-    if (cmp == CSTR_GREATER_THAN)
-        return std::weak_ordering::greater;
-    return std::weak_ordering::equivalent;
-}
-} // namespace
-
-std::weak_ordering compareNoCase(const Zstring& lhs, const Zstring& rhs)
-{
-    return compareWide(lhs, rhs, NORM_IGNORECASE);
-}
-
-bool equalNoCase(const Zstring& lhs, const Zstring& rhs)
-{
-    return compareNoCase(lhs, rhs) == std::weak_ordering::equivalent;
-}
-
-std::weak_ordering compareNatural(const Zstring& lhs, const Zstring& rhs)
-{
-    return compareWide(lhs, rhs, NORM_IGNORECASE | SORT_DIGITSASNUMBERS);
-}

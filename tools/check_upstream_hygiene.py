@@ -52,6 +52,7 @@ ALLOWED_ZONE1_PATCHED_FILES = {
     "FreeFileSync/Source/afs/sftp.cpp",
     "FreeFileSync/Source/base/dir_lock.cpp",
     "libcurl/curl_wrap.cpp",
+    "libssh2/libssh2_wrap.h",
     "zen/format_unit.cpp",
 }
 

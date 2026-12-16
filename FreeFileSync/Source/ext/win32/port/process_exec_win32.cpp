@@ -14,17 +14,11 @@ Zstring zen::escapeCommandArg(const Zstring& arg)
     if (arg.empty())
         return Zstr("\"\"");
 
-    const ZstringView argSv(arg.data(), arg.size());
-    const bool needsQuotes = argSv.find_first_of(Zstr(" \t\n\v\"")) != ZstringView::npos;
+    const bool needsQuotes = arg.find_first_of(Zstr(" \t\n\v\"")) != Zstring::npos;
     if (!needsQuotes)
         return arg;
 
     Zstring out = Zstr("\"");
-    auto appendBackslashes = [&](size_t count)
-    {
-        for (size_t i = 0; i < count; ++i)
-            out.push_back('\\');
-    };
     size_t backslashes = 0;
     for (Zchar c : arg)
     {
@@ -34,18 +28,18 @@ Zstring zen::escapeCommandArg(const Zstring& arg)
         }
         else if (c == '"')
         {
-            appendBackslashes(backslashes * 2 + 1);
+            out.append(backslashes * 2 + 1, '\\');
             out.push_back('"');
             backslashes = 0;
         }
         else
         {
-            appendBackslashes(backslashes);
+            out.append(backslashes, '\\');
             backslashes = 0;
             out.push_back(c);
         }
     }
-    appendBackslashes(backslashes * 2);
+    out.append(backslashes * 2, '\\');
     out.push_back('"');
     return out;
 }

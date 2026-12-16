@@ -225,7 +225,7 @@ size_t FileOutputPlain::tryWrite(const void* buffer, size_t bytesToWrite)
 std::string zen::getFileContent(const Zstring& filePath, const IoCallback& notifyUnbufferedIO)
 {
     FileInputPlain fileIn(filePath);
-    return unbufferedLoad<std::string>(impl::makeTryRead(fileIn, notifyUnbufferedIO), fileIn.getBlockSize());
+    return bufferedLoad<std::string>(impl::makeTryRead(fileIn, notifyUnbufferedIO), fileIn.getBlockSize());
 }
 
 void zen::setFileContent(const Zstring& filePath, const std::string_view bytes, const IoCallback& notifyUnbufferedIO)

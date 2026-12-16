@@ -487,12 +487,8 @@ GdriveAccessInfo gdriveAuthorizeAccess(const std::string& gdriveLoginHint, const
     const auto getBoundSocket = [](const auto& /*::addrinfo*/ ai)
     {
         SocketType testSocket = ::socket(ai.ai_family,    //int socket_family
-#ifdef _WIN32
-                                         ai.ai_socktype,  //int socket_type
-#else
                                          SOCK_CLOEXEC |
                                          ai.ai_socktype,  //int socket_type
-#endif
                                          ai.ai_protocol); //int protocol
         if (testSocket == invalidSocket)
             THROW_LAST_SYS_ERROR_WSA("socket");
@@ -602,14 +598,10 @@ GdriveAccessInfo gdriveAuthorizeAccess(const std::string& gdriveLoginHint, const
             //else: time-out!
         }
         //potential race! if the connection is gone right after ::select() and before ::accept(), latter will hang
-#ifdef _WIN32
-        const SocketType clientSocket = ::accept(socket, nullptr, nullptr);
-#else
-        const SocketType clientSocket = ::accept4(socket,        //int sockfd
-                                                  nullptr,       //sockaddr* addr
-                                                  nullptr,       //socklen_t* addrlen
-                                                  SOCK_CLOEXEC); //int flags
-#endif
+        const int clientSocket = ::accept4(socket,        //int sockfd
+                                           nullptr,       //sockaddr* addr
+                                           nullptr,       //socklen_t* addrlen
+                                           SOCK_CLOEXEC); //int flags
         if (clientSocket == invalidSocket)
             THROW_LAST_SYS_ERROR_WSA("accept");
 

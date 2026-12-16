@@ -23,28 +23,26 @@ std::optional<PathComponents> zen::parsePathComponents(const Zstring& itemPath)
         if (c == '/')
             c = '\\';
 
-    const ZstringView sv(path.data(), path.size());
-
     // Handle extended UNC: \\?\UNC\server\share[\rel]
     if (startsWith(path, Zstr("\\\\?\\UNC\\")))
     {
         const size_t restPos = 8;
-        const size_t slash1 = sv.find('\\', restPos);
-        if (slash1 == ZstringView::npos || slash1 == restPos)
+        const size_t slash1 = path.find('\\', restPos);
+        if (slash1 == Zstring::npos || slash1 == restPos)
             return std::nullopt;
-        const size_t slash2 = sv.find('\\', slash1 + 1);
-        if (slash2 == ZstringView::npos)
+        const size_t slash2 = path.find('\\', slash1 + 1);
+        if (slash2 == Zstring::npos)
             return PathComponents{path, Zstring()};
-        Zstring rel(sv.substr(slash2 + 1));
+        Zstring rel = path.substr(slash2 + 1);
         trim(rel, TrimSide::right, [](Zchar c) { return c == '\\'; });
-        return PathComponents{Zstring(sv.substr(0, slash2)), rel};
+        return PathComponents{path.substr(0, slash2), rel};
     }
 
     // Handle extended local: \\?\C:\...
     if (startsWith(path, Zstr("\\\\?\\")) && path.size() >= 6 && isAsciiAlpha(path[4]) && path[5] == ':')
     {
-        Zstring root = Zstring(sv.substr(0, 6)) + Zstr("\\");
-        Zstring rel = (path.size() > 7 && path[6] == '\\') ? Zstring(sv.substr(7)) : Zstring();
+        Zstring root = path.substr(0, 6) + Zstr("\\");
+        Zstring rel = (path.size() > 7 && path[6] == '\\') ? path.substr(7) : Zstring();
         trim(rel, TrimSide::right, [](Zchar c) { return c == '\\'; });
         return PathComponents{root, rel};
     }
@@ -52,24 +50,24 @@ std::optional<PathComponents> zen::parsePathComponents(const Zstring& itemPath)
     // Handle standard UNC: \\server\share[\rel]
     if (startsWith(path, Zstr("\\\\")))
     {
-        const size_t slash1 = sv.find('\\', 2);
-        if (slash1 == ZstringView::npos || slash1 == 2)
+        const size_t slash1 = path.find('\\', 2);
+        if (slash1 == Zstring::npos || slash1 == 2)
             return std::nullopt;
-        const size_t slash2 = sv.find('\\', slash1 + 1);
-        if (slash2 == ZstringView::npos)
+        const size_t slash2 = path.find('\\', slash1 + 1);
+        if (slash2 == Zstring::npos)
             return PathComponents{path, Zstring()};
-        Zstring rel(sv.substr(slash2 + 1));
+        Zstring rel = path.substr(slash2 + 1);
         trim(rel, TrimSide::right, [](Zchar c) { return c == '\\'; });
-        return PathComponents{Zstring(sv.substr(0, slash2)), rel};
+        return PathComponents{path.substr(0, slash2), rel};
     }
 
     // Handle standard drive letter: C:\... or C:
     if (path.size() >= 2 && isAsciiAlpha(path[0]) && path[1] == ':')
     {
-        Zstring root = Zstring(sv.substr(0, 2)) + Zstr("\\");
+        Zstring root = path.substr(0, 2) + Zstr("\\");
         Zstring rel;
         if (path.size() > 2)
-            rel = (path[2] == '\\') ? Zstring(sv.substr(3)) : Zstring(sv.substr(2));
+            rel = (path[2] == '\\') ? path.substr(3) : path.substr(2);
         trim(rel, TrimSide::right, [](Zchar c) { return c == '\\'; });
         return PathComponents{root, rel};
     }
@@ -83,12 +81,11 @@ std::optional<Zstring> zen::getParentFolderPath(const Zstring& itemPath)
     if (!comp || comp->relPath.empty())
         return std::nullopt;
 
-    const ZstringView relSv(comp->relPath.data(), comp->relPath.size());
-    const size_t lastSep = relSv.rfind(FILE_NAME_SEPARATOR);
-    if (lastSep == ZstringView::npos)
+    const size_t lastSep = comp->relPath.rfind(FILE_NAME_SEPARATOR);
+    if (lastSep == Zstring::npos)
         return comp->rootPath;
 
-    return appendPath(comp->rootPath, Zstring(relSv.substr(0, lastSep)));
+    return appendPath(comp->rootPath, comp->relPath.substr(0, lastSep));
 }
 
 Zstring zen::getFileExtension(const ZstringView filePath)
@@ -100,7 +97,7 @@ Zstring zen::getFileExtension(const ZstringView filePath)
 
 Zstring zen::appendSeparator(Zstring path)
 {
-    if (!path.empty() && path[path.size() - 1] != FILE_NAME_SEPARATOR && path[path.size() - 1] != '/')
+    if (!path.empty() && path.back() != FILE_NAME_SEPARATOR && path.back() != '/')
         path += FILE_NAME_SEPARATOR;
     return path;
 }
