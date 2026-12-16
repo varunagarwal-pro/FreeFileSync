@@ -16,6 +16,7 @@
 #include "../ffs_paths.h"
 #include "../version/version.h"
 #include "small_dlgs.h"
+#include "../ext/github_updater.h"
 
     #include <zen/symlink_target.h>
     #include <zen/build_info.h>
@@ -31,7 +32,7 @@ using namespace fff;
 
 namespace
 {
-const Zchar ffsUpdateCheckUserAgent[] = Zstr("FFS-Update-Check");
+const Zchar ffsUpdateCheckUserAgent[] = Zstr("FreeFileSync-Modern-Portable-Updater");
 
 
 time_t getVersionCheckCurrentTime()
@@ -43,7 +44,7 @@ time_t getVersionCheckCurrentTime()
 
 void openBrowserForDownload(wxWindow* parent)
 {
-        wxLaunchDefaultBrowser(L"https://freefilesync.org/get_latest.php");
+        wxLaunchDefaultBrowser(ext::github_updater::getDownloadPageUrl());
 }
 }
 
@@ -135,13 +136,7 @@ std::vector<std::pair<std::string, std::string>> geHttpPostParameters() //throw 
 
 void showUpdateAvailableDialog(wxWindow* parent, const std::string& onlineVersion)
 {
-    std::wstring updateDetailsMsg;
-    try
-    {
-        updateDetailsMsg = utfTo<std::wstring>(sendHttpGet(utfTo<Zstring>("https://api.freefilesync.org/latest_changes?" + xWwwFormUrlEncode({{"since", ffsVersion}})),
-                                                           ffsUpdateCheckUserAgent, Zstring() /*caCertFilePath*/).readAll(nullptr /*notifyUnbufferedIO*/)); //throw SysError
-    }
-    catch (const SysError& e) { updateDetailsMsg = _("Failed to retrieve update information.") + + L"\n\n" + e.toString(); }
+    const std::wstring updateDetailsMsg = ext::github_updater::getCachedReleaseNotes();
 
 
     switch (showConfirmationDialog(parent, DialogInfoType::info, PopupDialogCfg().
@@ -159,20 +154,9 @@ void showUpdateAvailableDialog(wxWindow* parent, const std::string& onlineVersio
 }
 
 
-std::string getOnlineVersion(const std::vector<std::pair<std::string, std::string>>& postParams) //throw SysError
+std::string getOnlineVersion(const std::vector<std::pair<std::string, std::string>>& /*postParams*/) //throw SysError
 {
-    const std::string response = sendHttpPost(Zstr("https://api.freefilesync.org/latest_version"), postParams, nullptr /*notifyUnbufferedIO*/,
-                                              ffsUpdateCheckUserAgent, Zstring() /*caCertFilePath*/).readAll(nullptr /*notifyUnbufferedIO*/); //throw SysError
-
-    if (response.empty() ||
-        !std::all_of(response.begin(), response.end(), [](const char c) { return isDigit(c) || c == FFS_VERSION_SEPARATOR; }) ||
-        startsWith(response, FFS_VERSION_SEPARATOR) ||
-        endsWith(response, FFS_VERSION_SEPARATOR) ||
-        contains(response, std::string() + FFS_VERSION_SEPARATOR + FFS_VERSION_SEPARATOR))
-        throw SysError(L"Unexpected server response: \"" +  utfTo<std::wstring>(response) + L'"');
-    //response may be "This website has been moved...", or a Javascript challenge: https://freefilesync.org/forum/viewtopic.php?t=8400
-
-    return response;
+    return ext::github_updater::fetchLatestVersion(ffsUpdateCheckUserAgent, FFS_VERSION_SEPARATOR); //throw SysError
 }
 
 
@@ -245,7 +229,7 @@ void fff::checkForUpdateNow(wxWindow& parent, std::string& lastOnlineVersion)
         else
             switch (showConfirmationDialog(&parent, DialogInfoType::error, PopupDialogCfg().
                                            setTitle(_("Check for Software Updates")).
-                                           setMainInstructions(replaceCpy(_("Unable to connect to %x."), L"%x", L"freefilesync.org")).
+                                           setMainInstructions(replaceCpy(_("Unable to connect to %x."), L"%x", L"github.com")).
                                            setDetailInstructions(e.toString()), _("&Retry")))
             {
                 case ConfirmationButton::accept: //retry

@@ -1,0 +1,106 @@
+diff --git a/FreeFileSync/Source/ui/small_dlgs.cpp b/FreeFileSync/Source/ui/small_dlgs.cpp
+index a86c258..bf06c60 100644
+--- a/FreeFileSync/Source/ui/small_dlgs.cpp
++++ b/FreeFileSync/Source/ui/small_dlgs.cpp
+@@ -93,7 +93,7 @@ AboutDlg::AboutDlg(wxWindow* parent) : AboutDlgGenerated(parent)
+ 
+     m_staticFfsTextVersion->SetLabelText(replaceCpy(_("Version: %x"), L"%x", build));
+ 
+-    wxString variantName;
++    wxString variantName = L"Modern Portable Fork";
+     m_staticTextFfsVariant->SetLabelText(variantName);
+ 
+ #ifndef wxUSE_UNICODE
+@@ -103,12 +103,11 @@ AboutDlg::AboutDlg(wxWindow* parent) : AboutDlgGenerated(parent)
+     {
+         m_bitmapAnimalBig->Hide();
+ 
+-        setRelativeFontSize(*m_staticTextDonate, 1.20);
++        m_staticTextDonate->SetLabel(L"Modern Portable Fork maintained by Varun Agarwal (@varunagarwal-pro). Based on FreeFileSync by Zenju (GPLv3 / AGPLv3).");
++        setRelativeFontSize(*m_staticTextDonate, 1.10);
+         m_staticTextDonate->Hide(); //temporarily! => avoid impact to dialog width
+ 
+-        setRelativeFontSize(*m_buttonDonate1, 1.25);
+-        setButtonLabel(*m_buttonDonate1, loadImage("ffs_heart", dipToScreen(28)), m_buttonDonate1->GetLabelText());
+-
++        m_buttonDonate1->Hide();
+         m_buttonShowSupporterDetails->Hide();
+         m_buttonDonate2->Hide();
+     }
+diff --git a/FreeFileSync/Source/ui/version_check.cpp b/FreeFileSync/Source/ui/version_check.cpp
+index c8b44d8..4d2a1e9 100644
+--- a/FreeFileSync/Source/ui/version_check.cpp
++++ b/FreeFileSync/Source/ui/version_check.cpp
+@@ -16,6 +16,7 @@
+ #include "../ffs_paths.h"
+ #include "../version/version.h"
+ #include "small_dlgs.h"
++#include "../ext/github_updater.h"
+ 
+     #include <zen/symlink_target.h>
+     #include <zen/build_info.h>
+@@ -31,7 +32,7 @@ using namespace fff;
+ 
+ namespace
+ {
+-const Zchar ffsUpdateCheckUserAgent[] = Zstr("FFS-Update-Check");
++const Zchar ffsUpdateCheckUserAgent[] = Zstr("FreeFileSync-Modern-Portable-Updater");
+ 
+ 
+ time_t getVersionCheckCurrentTime()
+@@ -43,7 +44,7 @@ time_t getVersionCheckCurrentTime()
+ 
+ void openBrowserForDownload(wxWindow* parent)
+ {
+-        wxLaunchDefaultBrowser(L"https://freefilesync.org/get_latest.php");
++        wxLaunchDefaultBrowser(ext::github_updater::getDownloadPageUrl());
+ }
+ }
+ 
+@@ -135,13 +136,7 @@ std::vector<std::pair<std::string, std::string>> geHttpPostParameters() //throw
+ 
+ void showUpdateAvailableDialog(wxWindow* parent, const std::string& onlineVersion)
+ {
+-    std::wstring updateDetailsMsg;
+-    try
+-    {
+-        updateDetailsMsg = utfTo<std::wstring>(sendHttpGet(utfTo<Zstring>("https://api.freefilesync.org/latest_changes?" + xWwwFormUrlEncode({{"since", ffsVersion}})),
+-                                                           ffsUpdateCheckUserAgent, Zstring() /*caCertFilePath*/).readAll(nullptr /*notifyUnbufferedIO*/)); //throw SysError
+-    }
+-    catch (const SysError& e) { updateDetailsMsg = _("Failed to retrieve update information.") + + L"\n\n" + e.toString(); }
++    const std::wstring updateDetailsMsg = ext::github_updater::getCachedReleaseNotes();
+ 
+ 
+     switch (showConfirmationDialog(parent, DialogInfoType::info, PopupDialogCfg().
+@@ -159,20 +154,9 @@ void showUpdateAvailableDialog(wxWindow* parent, const std::string& onlineVersio
+ }
+ 
+ 
+-std::string getOnlineVersion(const std::vector<std::pair<std::string, std::string>>& postParams) //throw SysError
++std::string getOnlineVersion(const std::vector<std::pair<std::string, std::string>>& /*postParams*/) //throw SysError
+ {
+-    const std::string response = sendHttpPost(Zstr("https://api.freefilesync.org/latest_version"), postParams, nullptr /*notifyUnbufferedIO*/,
+-                                              ffsUpdateCheckUserAgent, Zstring() /*caCertFilePath*/).readAll(nullptr /*notifyUnbufferedIO*/); //throw SysError
+-
+-    if (response.empty() ||
+-        !std::all_of(response.begin(), response.end(), [](const char c) { return isDigit(c) || c == FFS_VERSION_SEPARATOR; }) ||
+-        startsWith(response, FFS_VERSION_SEPARATOR) ||
+-        endsWith(response, FFS_VERSION_SEPARATOR) ||
+-        contains(response, std::string() + FFS_VERSION_SEPARATOR + FFS_VERSION_SEPARATOR))
+-        throw SysError(L"Unexpected server response: \"" +  utfTo<std::wstring>(response) + L'"');
+-    //response may be "This website has been moved...", or a Javascript challenge: https://freefilesync.org/forum/viewtopic.php?t=8400
+-
+-    return response;
++    return ext::github_updater::fetchLatestVersion(ffsUpdateCheckUserAgent, FFS_VERSION_SEPARATOR); //throw SysError
+ }
+ 
+ 
+@@ -245,7 +229,7 @@ void fff::checkForUpdateNow(wxWindow& parent, std::string& lastOnlineVersion)
+         else
+             switch (showConfirmationDialog(&parent, DialogInfoType::error, PopupDialogCfg().
+                                            setTitle(_("Check for Software Updates")).
+-                                           setMainInstructions(replaceCpy(_("Unable to connect to %x."), L"%x", L"freefilesync.org")).
++                                           setMainInstructions(replaceCpy(_("Unable to connect to %x."), L"%x", L"github.com")).
+                                            setDetailInstructions(e.toString()), _("&Retry")))
+             {
+                 case ConfirmationButton::accept: //retry

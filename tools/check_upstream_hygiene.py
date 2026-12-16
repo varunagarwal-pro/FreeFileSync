@@ -78,6 +78,7 @@ SOVEREIGN_PREFIXES = (
     ".gitattributes",
     ".gitignore",
     "varun.txt",
+    "FreeFileSync/Build/Resources/Animal.dat",
 )
 
 

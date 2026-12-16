@@ -93,7 +93,7 @@ AboutDlg::AboutDlg(wxWindow* parent) : AboutDlgGenerated(parent)
 
     m_staticFfsTextVersion->SetLabelText(replaceCpy(_("Version: %x"), L"%x", build));
 
-    wxString variantName;
+    wxString variantName = L"Modern Portable Fork";
     m_staticTextFfsVariant->SetLabelText(variantName);
 
 #ifndef wxUSE_UNICODE
@@ -103,12 +103,11 @@ AboutDlg::AboutDlg(wxWindow* parent) : AboutDlgGenerated(parent)
     {
         m_bitmapAnimalBig->Hide();
 
-        setRelativeFontSize(*m_staticTextDonate, 1.20);
+        m_staticTextDonate->SetLabel(L"Modern Portable Fork maintained by Varun Agarwal (@varunagarwal-pro). Based on FreeFileSync by Zenju (GPLv3 / AGPLv3).");
+        setRelativeFontSize(*m_staticTextDonate, 1.10);
         m_staticTextDonate->Hide(); //temporarily! => avoid impact to dialog width
 
-        setRelativeFontSize(*m_buttonDonate1, 1.25);
-        setButtonLabel(*m_buttonDonate1, loadImage("ffs_heart", dipToScreen(28)), m_buttonDonate1->GetLabelText());
-
+        m_buttonDonate1->Hide();
         m_buttonShowSupporterDetails->Hide();
         m_buttonDonate2->Hide();
     }
@@ -147,7 +146,7 @@ AboutDlg::AboutDlg(wxWindow* parent) : AboutDlgGenerated(parent)
             animalImg.LoadFile(animalPath, wxBITMAP_TYPE_JPEG);
         }
         if (!animalImg.IsOk())
-            animalImg = loadImage("FreeFileSync").ConvertToImage();
+            animalImg = loadImage("FreeFileSync");
     }
     convertToVanillaImage(animalImg);
 

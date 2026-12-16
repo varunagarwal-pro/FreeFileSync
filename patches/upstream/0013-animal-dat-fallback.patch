@@ -25,7 +25,7 @@ index 8e85009..a86c258 100644
 +            animalImg.LoadFile(animalPath, wxBITMAP_TYPE_JPEG);
 +        }
 +        if (!animalImg.IsOk())
-+            animalImg = loadImage("FreeFileSync").ConvertToImage();
++            animalImg = loadImage("FreeFileSync");
 +    }
      convertToVanillaImage(animalImg);
 -    assert(animalImg.IsOk());
