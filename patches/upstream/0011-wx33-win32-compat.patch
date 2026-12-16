@@ -1,0 +1,47 @@
+diff --git a/FreeFileSync/Source/RealTimeSync/application.cpp b/FreeFileSync/Source/RealTimeSync/application.cpp
+index 0354439..ba46696 100644
+--- a/FreeFileSync/Source/RealTimeSync/application.cpp
++++ b/FreeFileSync/Source/RealTimeSync/application.cpp
+@@ -232,9 +232,6 @@ wxLayoutDirection Application::GetLayoutDirection() const { return languageLayou
+ 
+ int Application::OnRun()
+ {
+-#if wxUSE_EXCEPTIONS
+-#error why is wxWidgets uncaught exception handling enabled!?
+-#endif
+ 
+     //exception => Windows: let it crash and create mini dump!!! Linux/macOS: std::exception::what() logged to console
+         [[maybe_unused]] const int rc = wxApp::OnRun();
+diff --git a/FreeFileSync/Source/application.cpp b/FreeFileSync/Source/application.cpp
+index 154abc2..eea724d 100644
+--- a/FreeFileSync/Source/application.cpp
++++ b/FreeFileSync/Source/application.cpp
+@@ -254,9 +254,6 @@ wxLayoutDirection Application::GetLayoutDirection() const { return languageLayou
+ 
+ int Application::OnRun()
+ {
+-#if wxUSE_EXCEPTIONS
+-#error why is wxWidgets uncaught exception handling enabled!?
+-#endif
+     //exception? => Windows: let it crash and create mini dump!!! Linux/macOS: std::exception::what() logged to console
+ 
+         [[maybe_unused]] const int rc = wxApp::OnRun();
+diff --git a/wx+/dc.h b/wx+/dc.h
+index 562d59f..4a83548 100644
+--- a/wx+/dc.h
++++ b/wx+/dc.h
+@@ -118,10 +118,11 @@ inline
+ double getWxsizeDpiScale()
+ {
+     //https://github.com/wxWidgets/wxWidgets/blob/d9d05c2bb201078f5e762c42458ca2f74af5b322/include/wx/window.h#L2060
+-#ifndef wxHAS_DPI_INDEPENDENT_PIXELS
+-#error why is wxHAS_DPI_INDEPENDENT_PIXELS not defined?
+-#endif
++#ifdef wxHAS_DPI_INDEPENDENT_PIXELS
+     return 1.0; //e.g. macOS, GTK3
++#else
++    return getScreenDpiScale(); //e.g. Windows (wxMSW uses physical pixels for wxSize)
++#endif
+ }
+ 
+ 

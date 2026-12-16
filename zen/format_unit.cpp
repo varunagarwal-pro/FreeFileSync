@@ -262,7 +262,7 @@ WeekDay impl::getFirstDayOfWeekImpl() //throw SysError
     DWORD firstDay = 0; //[0-Monday, 6-Sunday]
     if (::GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_IFIRSTDAYOFWEEK | LOCALE_RETURN_NUMBER,
                           reinterpret_cast<LPWSTR>(&firstDay), sizeof(firstDay) / sizeof(wchar_t)) == 0)
-        THROW_LAST_SYS_ERROR(L"GetLocaleInfoEx(LOCALE_IFIRSTDAYOFWEEK)");
+        THROW_LAST_SYS_ERROR("GetLocaleInfoEx(LOCALE_IFIRSTDAYOFWEEK)");
     ASSERT_SYSERROR(firstDay <= 6);
     return static_cast<WeekDay>(firstDay);
 #else

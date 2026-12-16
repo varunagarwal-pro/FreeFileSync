@@ -1295,7 +1295,7 @@ index 39a38c1..ea27ee6 100644
          return {};
  
 diff --git a/zen/format_unit.cpp b/zen/format_unit.cpp
-index 0ba5752..dec9018 100644
+index 0ba5752..f7a6899 100644
 --- a/zen/format_unit.cpp
 +++ b/zen/format_unit.cpp
 @@ -12,10 +12,20 @@
@@ -1379,7 +1379,7 @@ index 0ba5752..dec9018 100644
 +    DWORD firstDay = 0; //[0-Monday, 6-Sunday]
 +    if (::GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_IFIRSTDAYOFWEEK | LOCALE_RETURN_NUMBER,
 +                          reinterpret_cast<LPWSTR>(&firstDay), sizeof(firstDay) / sizeof(wchar_t)) == 0)
-+        THROW_LAST_SYS_ERROR(L"GetLocaleInfoEx(LOCALE_IFIRSTDAYOFWEEK)");
++        THROW_LAST_SYS_ERROR("GetLocaleInfoEx(LOCALE_IFIRSTDAYOFWEEK)");
 +    ASSERT_SYSERROR(firstDay <= 6);
 +    return static_cast<WeekDay>(firstDay);
 +#else
