@@ -1,0 +1,45 @@
+SPDX-License-Identifier: AGPL-3.0-or-later
+
+FreeFileSync Modern Portable Fork — Sovereign Modules (Zone 3 & Zone 4)
+Copyright (C) 2026 Varun Agarwal (https://github.com/varunagarwal-pro)
+
+Scope of This License
+---------------------
+This GNU Affero General Public License v3.0 (AGPLv3) applies to all original
+sovereign modules authored by Varun Agarwal in this repository:
+  - FreeFileSync/Source/ext/** (including ext/win32/** and ext/win32/port/**)
+  - overlays/**
+  - tools/**
+  - tests/**
+  - doc/**
+  - .github/**
+  - CMakeLists.txt
+  - README.md
+
+All upstream FreeFileSync files (Zone 1) and minimal upstream integration
+patches (Zone 2, patches/upstream/**) remain copyright (C) Zenju and licensed
+under the GNU General Public License v3.0 (GPLv3) as set forth in License.txt.
+
+Combined Work Notice (GPLv3 Section 13 & AGPLv3 Section 13)
+-----------------------------------------------------------
+Pursuant to Section 13 of the GNU General Public License version 3 and Section
+13 of the GNU Affero General Public License version 3, the sovereign AGPLv3
+modules listed above are combined with the upstream GPLv3 FreeFileSync codebase
+to form a single combined work. The upstream portions remain governed by GPLv3;
+the sovereign portions and the network-interaction provisions of AGPLv3 Section
+13 govern the combined work as a whole.
+
+License Grant
+-------------
+These sovereign modules are free software: you can redistribute them and/or
+modify them under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+These modules are distributed in the hope that they will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/agpl-3.0.txt>.

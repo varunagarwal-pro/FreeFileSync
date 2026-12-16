@@ -22,7 +22,12 @@
 #include <zen/zlib_wrap.h>
 #include "abstract_impl.h"
 #include "init_curl_libssh2.h"
+#ifdef _WIN32
+    #include <winsock2.h>
+    using pollfd = WSAPOLLFD;
+#else
     #include <poll.h>
+#endif
 
 using namespace zen;
 using namespace fff;
@@ -579,8 +584,13 @@ GdriveAccessInfo gdriveAuthorizeAccess(const std::string& gdriveLoginHint, const
             const int waitTimeMs = 100;
             pollfd fds[] = {{socket, POLLIN}};
 
+#ifdef _WIN32
+            const char* functionName = "WSAPoll";
+            const int rv = ::WSAPoll(fds, static_cast<ULONG>(std::size(fds)), waitTimeMs);
+#else
             const char* functionName = "poll";
             const int rv = ::poll(fds, std::size(fds), waitTimeMs); //int timeout
+#endif
             if (rv < 0)
                 THROW_LAST_SYS_ERROR_WSA(functionName);
             else if (rv != 0)

@@ -5,6 +5,7 @@
 // *****************************************************************************
 
 #include "darkmode.h"
+#include "../FreeFileSync/Source/ext/ui_modernizer.h"
 #include <zen/sys_version.h>
 #include <wx/settings.h>
 #include <wx/window.h>
@@ -23,28 +24,23 @@ bool zen::darkModeAvailable()
 
 namespace
 {
+#if wxCHECK_VERSION(3, 3, 4)
 class SysColorsHook : public wxColorHook
 {
 public:
-
     wxColor getColor(wxSystemColour index) const override
     {
-        //fix contrast e.g. Ubuntu's Adwaita-Dark theme and macOS dark mode:
         if (index == wxSYS_COLOUR_GRAYTEXT)
             return colGreyTextEnhContrast_;
-#if 0
-        auto colToString = [](wxColor c) { return utfTo<std::string>(c.GetAsString(wxC2S_HTML_SYNTAX)); /* #RRGGBB(AA) */ };
-        std::cerr << "wxSYS_COLOUR_GRAYTEXT " << colToString(wxSystemSettingsNative::GetColour(wxSYS_COLOUR_GRAYTEXT)) << "\n";
-#endif
-        return wxSystemSettingsNative::GetColour(index); //fallback
+        return wxSystemSettingsNative::GetColour(index);
     }
 
 private:
     const wxColor colGreyTextEnhContrast_ =
         enhanceContrast(wxSystemSettingsNative::GetColour(wxSYS_COLOUR_GRAYTEXT),
-                        wxSystemSettingsNative::GetColour(wxSYS_COLOUR_WINDOW), 4.5 /*contrastRatioMin*/); //W3C recommends >= 4.5
+                        wxSystemSettingsNative::GetColour(wxSYS_COLOUR_WINDOW), 4.5);
 };
-
+#endif
 
 std::optional<bool> globalDefaultThemeIsDark;
 }
@@ -52,23 +48,28 @@ std::optional<bool> globalDefaultThemeIsDark;
 
 void zen::colorThemeInit(wxApp& app, ColorTheme colTheme) //throw FileError
 {
+#if wxCHECK_VERSION(3, 3, 4)
     assert(!refGlobalColorHook());
+#endif
     assert(wxTopLevelWindows.empty());
 
     globalDefaultThemeIsDark = wxSystemSettings::GetAppearance().AreAppsDark();
-    ZEN_ON_SCOPE_EXIT(if (!refGlobalColorHook()) refGlobalColorHook() = std::make_unique<SysColorsHook>()); //*after* SetAppearance()
+#if wxCHECK_VERSION(3, 3, 4)
+    ZEN_ON_SCOPE_EXIT(if (!refGlobalColorHook()) refGlobalColorHook() = std::make_unique<SysColorsHook>());
+#endif
 
-    //caveat: on macOS there are more themes than light/dark: https://developer.apple.com/documentation/appkit/nsappearance/name-swift.struct
-    if (colTheme != ColorTheme::System && //"System" is already the default for macOS/Linux(GTK3)
-        darkModeAvailable())
+    if (colTheme != ColorTheme::System && darkModeAvailable())
         changeColorTheme(colTheme); //throw (ErrorRestartRequired), FileError
+    ext::ui_modernizer::refreshTheme();
 }
 
 
 void zen::colorThemeCleanup()
 {
+#if wxCHECK_VERSION(3, 3, 4)
     assert(refGlobalColorHook());
     refGlobalColorHook().reset();
+#endif
 }
 
 
@@ -92,7 +93,10 @@ void zen::changeColorTheme(ColorTheme colTheme) //throw ErrorRestartRequired, Fi
             assert(rv != wxApp::AppearanceResult::CannotChange), //unused since wx 3.3.4
                    throw SysError(formatSystemError("wxApp::SetAppearance", L"", L"" /*errorMsg*/));
                 
+#if wxCHECK_VERSION(3, 3, 4)
         refGlobalColorHook() = std::make_unique<SysColorsHook>();
+#endif
+        ext::ui_modernizer::refreshTheme();
     }
     catch (const SysError& e) { throw FileError(_("Failed to update the color theme."), e.toString()); }
 }

@@ -13,22 +13,22 @@ namespace ext::win32
 {
 struct Win32ScanSubDir
 {
-    zen::Zstring dirPath;
+    Zstring dirPath;
     std::shared_ptr<fff::AFS::TraverserCallback> cb;
 };
 
 // Converts UTF-8 Zstring to UTF-16 with \\?\ long-path prefix when needed (> 240 chars)
-std::wstring toWin32LongPath(const zen::Zstring& utf8Path);
+std::wstring toWin32LongPath(const Zstring& utf8Path);
 
 // High-speed Windows 64-bit file copy via CopyFileExW with progress, cancellation,
 // and automatic Volume Shadow Copy (VSS) fallback on ERROR_SHARING_VIOLATION / ERROR_LOCK_VIOLATION.
-bool fastCopyFileW(const zen::Zstring& sourceFile,
-                   const zen::Zstring& targetFile,
+bool fastCopyFileW(const Zstring& sourceFile,
+                   const Zstring& targetFile,
                    const zen::IoCallback& notifyUnbufferedIO,
                    zen::FileCopyResult& outResult);
 
 // Fast parallel directory enumeration using FindFirstFileExW(FindExInfoBasic, FIND_FIRST_EX_LARGE_FETCH)
-void scanDirectoryFastW(const zen::Zstring& dirPath,
+void scanDirectoryFastW(const Zstring& dirPath,
                         fff::AFS::TraverserCallback& cb,
                         std::mutex& cbMtx,
                         std::vector<Win32ScanSubDir>& outSubDirs);

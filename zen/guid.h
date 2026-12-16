@@ -5,9 +5,14 @@
 // *****************************************************************************
 #pragma once
 
+#ifdef _WIN32
+    #include <zen/sys_error.h>
+    #include <bcrypt.h>
+#else
     #include <fcntl.h> //open
     #include <unistd.h> //close, getentropy
     #include <zen/sys_error.h>
+#endif
     //#include <uuid/uuid.h> -> uuid_generate(), uuid_unparse(); avoid additional dependency for "sudo apt-get install uuid-dev"
 
 namespace zen
@@ -17,6 +22,11 @@ std::string generateGUID() //creates a 16-byte GUID
 {
     std::string guid(16, '\0');
 
+#ifdef _WIN32
+    if (::BCryptGenRandom(nullptr, reinterpret_cast<PUCHAR>(guid.data()), static_cast<ULONG>(guid.size()), BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0)
+        throw std::runtime_error(std::string(__FILE__) + '[' + numberTo<std::string>(__LINE__) + "] Failed to generate GUID via BCryptGenRandom.");
+    return guid;
+#else
 #ifndef __GLIBC_PREREQ
 #error Where is Glibc?
 #endif
@@ -44,6 +54,7 @@ std::string generateGUID() //creates a 16-byte GUID
     }
 #endif
     return guid;
+#endif
 
 }
 }

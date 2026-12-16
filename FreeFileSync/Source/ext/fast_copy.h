@@ -17,8 +17,8 @@ namespace ext
 //
 // Returns true if handled completely by fastCopyFile(), or false to fall back
 // to standard zen::copyNewFile() if an unsupported edge case occurs.
-bool tryFastCopyFile(const zen::Zstring& sourceFile,
-                     const zen::Zstring& targetFile,
+bool tryFastCopyFile(const Zstring& sourceFile,
+                     const Zstring& targetFile,
                      const zen::IoCallback& notifyUnbufferedIO,
                      zen::FileCopyResult& outResult);
 } // namespace ext

@@ -17,7 +17,12 @@
 #include "init_curl_libssh2.h"
 #include "ftp_common.h"
 #include "abstract_impl.h"
+#ifdef _WIN32
+    #include <winsock2.h>
+    using pollfd = WSAPOLLFD;
+#else
     #include <poll.h>
+#endif
 
 using namespace zen;
 using namespace fff;
@@ -586,10 +591,15 @@ public:
 
             //is poll() on macOS broken? https://daniel.haxx.se/blog/2016/10/11/poll-on-mac-10-12-is-broken/
             //      it seems Daniel only takes issue with "empty" input handling!? => not an issue for us
+#ifdef _WIN32
+            const char* functionName = "WSAPoll";
+            const int rv = ::WSAPoll(fds.data(), static_cast<ULONG>(fds.size()), waitTimeMs);
+#else
             const char* functionName = "poll";
             const int rv = ::poll(fds.data(),  //struct pollfd* fds
                                   fds.size(),  //nfds_t nfds
                                   waitTimeMs); //int timeout [ms]
+#endif
             if (rv < 0) //consider SSH sessions corrupted! => isHealthy() will see pending commands
                 throw SysError(formatSystemError(functionName, getLastError()));
 

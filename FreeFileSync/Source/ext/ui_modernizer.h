@@ -10,4 +10,8 @@ namespace ext::ui_modernizer
 // spacing, DWM dark title bars on Windows 11, and [Portable] badge) to every
 // wxFrame and wxDialog without modifying upstream UI code.
 void install(wxApp& app, const wxString& appDisplayName);
+
+// Re-applies the active Fluent 2 Light/Dark palette to all currently open
+// top-level frames and dialogs (called on live theme switches).
+void refreshTheme();
 } // namespace ext::ui_modernizer

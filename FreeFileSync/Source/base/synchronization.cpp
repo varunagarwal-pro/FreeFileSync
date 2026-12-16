@@ -16,8 +16,10 @@
 #include "../afs/concrete.h"
 #include "../afs/native.h"
 
+#ifndef _WIN32
     #include <unistd.h> //fsync
     #include <fcntl.h>  //open
+#endif
 
 using namespace zen;
 using namespace fff;
@@ -648,6 +650,17 @@ void checkPathRaceCondition(const BaseFolderPair& baseFolderP, const BaseFolderP
 //--------------------- data verification -------------------------
 void flushFileBuffers(const Zstring& nativeFilePath) //throw FileError
 {
+#ifdef _WIN32
+    const std::wstring wPath = utfTo<std::wstring>(nativeFilePath);
+    HANDLE hFile = ::CreateFileW(wPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                 nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (hFile == INVALID_HANDLE_VALUE)
+        THROW_LAST_FILE_ERROR(replaceCpy(_("Cannot open file %x."), L"%x", fmtPath(nativeFilePath)), "CreateFileW");
+    ZEN_ON_SCOPE_EXIT(::CloseHandle(hFile));
+
+    if (!::FlushFileBuffers(hFile))
+        THROW_LAST_FILE_ERROR(replaceCpy(_("Cannot write file %x."), L"%x", fmtPath(nativeFilePath)), "FlushFileBuffers");
+#else
     const int fdFile = ::open(nativeFilePath.c_str(), O_WRONLY | O_APPEND | O_CLOEXEC);
     if (fdFile == -1)
         THROW_LAST_FILE_ERROR(replaceCpy(_("Cannot open file %x."), L"%x", fmtPath(nativeFilePath)), "open");
@@ -655,6 +668,7 @@ void flushFileBuffers(const Zstring& nativeFilePath) //throw FileError
 
     if (::fsync(fdFile) != 0)
         THROW_LAST_FILE_ERROR(replaceCpy(_("Cannot read file %x."), L"%x", fmtPath(nativeFilePath)), "fsync");
+#endif
 }
 
 

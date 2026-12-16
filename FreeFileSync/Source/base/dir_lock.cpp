@@ -16,10 +16,14 @@
 #include <zen/file_io.h>
 #include <zen/sys_info.h>
 
+#ifdef _WIN32
+    #include <iostream>
+#else
     #include <iostream> //std::cerr
     #include <fcntl.h>  //open()
     #include <unistd.h> //close()
     #include <signal.h> //kill()
+#endif
 
 using namespace zen;
 using namespace fff;
@@ -89,22 +93,21 @@ private:
     {
         try
         {
-#if 1
+#ifdef _WIN32
+            const std::wstring wPath = utfTo<std::wstring>(lockFilePath_);
+            HANDLE hLock = ::CreateFileW(wPath.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                         nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (hLock == INVALID_HANDLE_VALUE)
+                THROW_LAST_SYS_ERROR("CreateFileW");
+            ZEN_ON_SCOPE_EXIT(::CloseHandle(hLock));
+            DWORD written = 0;
+            if (!::WriteFile(hLock, " ", 1, &written, nullptr) || written != 1)
+                THROW_LAST_SYS_ERROR("WriteFile");
+#else
             const int fdLockFile = ::open(lockFilePath_.c_str(), O_WRONLY | O_APPEND | O_CLOEXEC);
             if (fdLockFile == -1)
                 THROW_LAST_SYS_ERROR("open");
             ZEN_ON_SCOPE_EXIT(::close(fdLockFile));
-
-#else //alternative using lseek => no apparent benefit https://freefilesync.org/forum/viewtopic.php?t=7553#p25505
-            const int fdLockFile = ::open(lockFilePath_.c_str(), O_WRONLY | O_CLOEXEC);
-            if (fdLockFile == -1)
-                THROW_LAST_SYS_ERROR("open");
-            ZEN_ON_SCOPE_EXIT(::close(fdLockFile));
-
-            if (const off_t offset = ::lseek(fdLockFile, 0, SEEK_END);
-                offset == -1)
-                THROW_LAST_SYS_ERROR("lseek");
-#endif
             const ssize_t bytesWritten = ::write(fdLockFile, " ", 1); //writes *up to* count bytes
             if (bytesWritten <= 0)
             {
@@ -113,6 +116,7 @@ private:
                 THROW_LAST_SYS_ERROR("write");
             }
             ASSERT_SYSERROR(bytesWritten == 1); //better safe than sorry
+#endif
         }
         catch (const SysError& e)
         {
@@ -124,6 +128,25 @@ private:
 };
 
 
+#ifdef _WIN32
+    using ProcessId = DWORD;
+    using SessionId = DWORD;
+
+std::optional<SessionId> getSessionId(ProcessId processId) //throw FileError
+{
+    HANDLE hProc = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, processId);
+    if (!hProc)
+        return {};
+    ZEN_ON_SCOPE_EXIT(::CloseHandle(hProc));
+    DWORD exitCode = 0;
+    if (!::GetExitCodeProcess(hProc, &exitCode) || exitCode != STILL_ACTIVE)
+        return {};
+    DWORD sid = 0;
+    if (!::ProcessIdToSessionId(processId, &sid))
+        return {};
+    return sid;
+}
+#else
     using ProcessId = pid_t;
     using SessionId = pid_t;
 
@@ -139,6 +162,7 @@ std::optional<SessionId> getSessionId(ProcessId processId) //throw FileError
 
     return procSid;
 }
+#endif
 
 
 struct LockInformation //throw FileError
@@ -163,6 +187,10 @@ LockInformation getLockInfoFromCurrentProcess() //throw FileError
         .userId = utfTo<std::string>(getLoginUser()), //throw FileError
     };
 
+#ifdef _WIN32
+    lockInfo.computerName = "Windows " + utfTo<std::string>(getHostName());
+    lockInfo.processId = ::GetCurrentProcessId();
+#else
     const std::string osName = "Linux";
 
     //wxGetFullHostName()? kills performance and can hang for some users, so don't touch!
@@ -176,6 +204,7 @@ LockInformation getLockInfoFromCurrentProcess() //throw FileError
     lockInfo.computerName += buf.data(); //can be "(none)"!
 
     lockInfo.processId = ::getpid(); //never fails
+#endif
 
     std::optional<SessionId> sessionIdTmp = getSessionId(lockInfo.processId); //throw FileError
     if (!sessionIdTmp)
@@ -296,6 +325,16 @@ ProcessStatus getProcessStatus(const LockInformation& lockInfo) //throw FileErro
 DEFINE_NEW_FILE_ERROR(ErrorFileNotExisting)
 uint64_t getLockFileSize(const Zstring& filePath) //throw FileError, ErrorFileNotExisting
 {
+#ifdef _WIN32
+    const std::wstring wPath = utfTo<std::wstring>(filePath);
+    WIN32_FILE_ATTRIBUTE_DATA fad{};
+    if (::GetFileAttributesExW(wPath.c_str(), GetFileExInfoStandard, &fad))
+        return (static_cast<uint64_t>(fad.nFileSizeHigh) << 32) | fad.nFileSizeLow;
+    const DWORD ec = ::GetLastError();
+    if (ec == ERROR_FILE_NOT_FOUND || ec == ERROR_PATH_NOT_FOUND)
+        throw ErrorFileNotExisting(replaceCpy(_("Cannot read file attributes of %x."), L"%x", fmtPath(filePath)), formatSystemError("GetFileAttributesExW", ec));
+    throw FileError(replaceCpy(_("Cannot read file attributes of %x."), L"%x", fmtPath(filePath)), formatSystemError("GetFileAttributesExW", ec));
+#else
     struct stat fileInfo = {};
     if (::stat(filePath.c_str(), &fileInfo) == 0)
         return fileInfo.st_size;
@@ -303,6 +342,7 @@ uint64_t getLockFileSize(const Zstring& filePath) //throw FileError, ErrorFileNo
     if (errno == ENOENT)
         throw ErrorFileNotExisting(replaceCpy(_("Cannot read file attributes of %x."), L"%x", fmtPath(filePath)), formatSystemError("stat", errno));
     THROW_LAST_FILE_ERROR(replaceCpy(_("Cannot read file attributes of %x."), L"%x", fmtPath(filePath)), "stat");
+#endif
 }
 
 
@@ -417,6 +457,19 @@ void releaseLock(const Zstring& lockFilePath) { removeFilePlain(lockFilePath); }
 
 bool tryLock(const Zstring& lockFilePath) //throw FileError
 {
+#ifdef _WIN32
+    const std::wstring wPath = utfTo<std::wstring>(lockFilePath);
+    HANDLE hFile = ::CreateFileW(wPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                 nullptr, CREATE_NEW, FILE_ATTRIBUTE_HIDDEN, nullptr);
+    if (hFile == INVALID_HANDLE_VALUE)
+    {
+        const DWORD ec = ::GetLastError();
+        if (ec == ERROR_FILE_EXISTS || ec == ERROR_ALREADY_EXISTS)
+            return false;
+        throw FileError(replaceCpy(_("Cannot write file %x."), L"%x", fmtPath(lockFilePath)), formatSystemError("CreateFileW", ec));
+    }
+    FileOutputPlain fileOut(hFile, lockFilePath);
+#else
     //important: we want the lock file to have exactly the permissions specified
     //=> yes, disabling umask() is messy (per-process!), but fchmod() may not be supported: https://freefilesync.org/forum/viewtopic.php?t=8096
     const mode_t oldMask = ::umask(0); //always succeeds
@@ -436,6 +489,7 @@ bool tryLock(const Zstring& lockFilePath) //throw FileError
         THROW_LAST_FILE_ERROR(replaceCpy(_("Cannot write file %x."), L"%x", fmtPath(lockFilePath)), "open");
     }
     FileOutputPlain fileOut(hFile, lockFilePath); //pass handle ownership
+#endif
 
     //write housekeeping info: user, process info, lock GUID
     const std::string byteStream = serialize(getLockInfoFromCurrentProcess()); //throw FileError

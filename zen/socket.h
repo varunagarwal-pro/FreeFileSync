@@ -6,19 +6,36 @@
 #pragma once
 
 #include "sys_error.h"
+#ifdef _WIN32
+    #include <winsock2.h>
+    #include <ws2tcpip.h>
+    #include <idn2.h>
+#else
     #include <idn2.h>
     #include <unistd.h> //close
     #include <signal.h>
     #include <sys/socket.h>
     #include <netinet/tcp.h> //TCP_NODELAY
     #include <netdb.h> //getaddrinfo
+#endif
 
 namespace zen
 {
+#ifdef _WIN32
+#define THROW_LAST_SYS_ERROR_WSA(functionName)                       \
+    do { const ErrorCode ecInternal = static_cast<ErrorCode>(::WSAGetLastError()); throw SysError(formatSystemError(functionName, ecInternal)); } while (false)
+#else
 #define THROW_LAST_SYS_ERROR_WSA(functionName)                       \
     do { const ErrorCode ecInternal = getLastError(); throw SysError(formatSystemError(functionName, ecInternal)); } while (false)
+#endif
 
 
+#ifdef _WIN32
+#define THROW_LAST_SYS_ERROR_GAI(rcGai)                        \
+    do {                                                       \
+        throw SysError(formatSystemError("getaddrinfo", static_cast<ErrorCode>(rcGai))); \
+    } while (false)
+#else
 #define THROW_LAST_SYS_ERROR_GAI(rcGai)                        \
     do {                                                       \
         if (rcGai == EAI_SYSTEM) /*"check errno for details"*/ \
@@ -26,7 +43,9 @@ namespace zen
         \
         throw SysError(formatSystemError("getaddrinfo", formatGaiErrorCode(rcGai), utfTo<std::wstring>(::gai_strerror(rcGai)))); \
     } while (false)
+#endif
 
+#ifndef _WIN32
 inline
 std::wstring formatGaiErrorCode(int ec)
 {
@@ -55,10 +74,18 @@ std::wstring formatGaiErrorCode(int ec)
     }
 }
 
+#endif
+
 //patch up socket portability:
+#ifdef _WIN32
+using SocketType = SOCKET;
+const SocketType invalidSocket = INVALID_SOCKET;
+inline void closeSocket(SocketType s) { ::closesocket(s); }
+#else
 using SocketType = int;
 const SocketType invalidSocket = -1;
 inline void closeSocket(SocketType s) { ::close(s); }
+#endif
 
 void setNonBlocking(SocketType socket, bool value); //throw SysError
 
@@ -79,8 +106,10 @@ public:
 
     //verify that ::signal(SIGPIPE, SIG_IGN) was set globally for this process
     // => better alternative to ::send(..., MSG_NOSIGNAL) on Linux and ::setsockopt(SO_NOSIGPIPE) on macOS
+#ifndef _WIN32
    [[maybe_unused]] struct sigaction act{};
     assert(::sigaction(SIGPIPE, nullptr, &act) == 0 && act.sa_handler == SIG_IGN);
+#endif
 
         Zstring nodeName = server; //macOS supports IDN out of the box, it seems :) - unlike Linux:
         if (!isAsciiString(server))
@@ -113,6 +142,13 @@ public:
 
         const auto getConnectedSocket = [timeoutSec](const auto& /*addrinfo*/ ai)
         {
+#ifdef _WIN32
+            SocketType testSocket = ::socket(ai.ai_family, ai.ai_socktype, ai.ai_protocol);
+            if (testSocket == invalidSocket)
+                THROW_LAST_SYS_ERROR_WSA("socket");
+            ZEN_ON_SCOPE_FAIL(closeSocket(testSocket));
+            setNonBlocking(testSocket, true);
+#else
             SocketType testSocket = ::socket(ai.ai_family,    //int socket_family
                                              SOCK_CLOEXEC | SOCK_NONBLOCK |
                                              ai.ai_socktype,  //int socket_type
@@ -120,11 +156,17 @@ public:
             if (testSocket == invalidSocket)
                 THROW_LAST_SYS_ERROR_WSA("socket");
             ZEN_ON_SCOPE_FAIL(closeSocket(testSocket));
+#endif
 
             if (::connect(testSocket, ai.ai_addr, static_cast<int>(ai.ai_addrlen)) != 0) //0 or SOCKET_ERROR(-1)
             {
+#ifdef _WIN32
+                if (::WSAGetLastError() != WSAEWOULDBLOCK)
+                    THROW_LAST_SYS_ERROR_WSA("connect");
+#else
                 if (errno != EINPROGRESS)
                     THROW_LAST_SYS_ERROR_WSA("connect");
+#endif
 
                 fd_set writefds{};
                 fd_set exceptfds{}; //mostly only relevant for connect()
@@ -134,7 +176,11 @@ public:
                 /*const*/ timeval tv{.tv_sec = timeoutSec};
 
                 const int rv = ::select(
+#ifdef _WIN32
+                                   0,
+#else
                                    testSocket + 1, //int nfds = "highest-numbered file descriptor in any of the three sets, plus 1"
+#endif
                                    nullptr,       //fd_set* readfds
                                    &writefds,     //fd_set* writefds
                                    &exceptfds,    //fd_set* exceptfds
@@ -143,7 +189,11 @@ public:
                     THROW_LAST_SYS_ERROR_WSA("select");
 
                 if (rv == 0) //time-out!
+#ifdef _WIN32
+                    throw SysError(formatSystemError("select, " + utfTo<std::string>(_P("1 sec", "%x sec", timeoutSec)), static_cast<ErrorCode>(WSAETIMEDOUT)));
+#else
                     throw SysError(formatSystemError("select, " + utfTo<std::string>(_P("1 sec", "%x sec", timeoutSec)), ETIMEDOUT));
+#endif
                 int error = 0;
                 socklen_t optLen = sizeof(error);
                 if (::getsockopt(testSocket, //[in]      SOCKET s
@@ -220,8 +270,13 @@ size_t tryReadSocket(SocketType socket, void* buffer, size_t bytesToRead) //thro
                                static_cast<char*>(buffer),    //_Out_ char*  buf
                                static_cast<int>(bytesToRead), //_In_  int    len
                                0);                            //_In_  int    flags
+#ifdef _WIN32
+        if (bytesReceived >= 0 || ::WSAGetLastError() != WSAEINTR)
+            break;
+#else
         if (bytesReceived >= 0 || errno != EINTR)
             break;
+#endif
     }
     if (bytesReceived < 0)
         THROW_LAST_SYS_ERROR_WSA("recv");
@@ -244,8 +299,13 @@ size_t tryWriteSocket(SocketType socket, const void* buffer, size_t bytesToWrite
                               static_cast<const char*>(buffer), //_In_ const char*  buf
                               static_cast<int>(bytesToWrite),   //_In_       int    len
                               0);                               //_In_       int    flags
+#ifdef _WIN32
+        if (bytesWritten >= 0 || ::WSAGetLastError() != WSAEINTR)
+            break;
+#else
         if (bytesWritten >= 0 || errno != EINTR)
             break;
+#endif
     }
     if (bytesWritten < 0)
         THROW_LAST_SYS_ERROR_WSA("send");
@@ -264,7 +324,11 @@ size_t tryWriteSocket(SocketType socket, const void* buffer, size_t bytesToWrite
 inline
 void shutdownSocketSend(SocketType socket) //throw SysError
 {
+#ifdef _WIN32
+    if (::shutdown(socket, SD_SEND) != 0)
+#else
     if (::shutdown(socket, SHUT_WR) != 0)
+#endif
         THROW_LAST_SYS_ERROR_WSA("shutdown");
 }
 
@@ -272,6 +336,11 @@ void shutdownSocketSend(SocketType socket) //throw SysError
 inline
 void setNonBlocking(SocketType socket, bool nonBlocking) //throw SysError
 {
+#ifdef _WIN32
+    u_long mode = nonBlocking ? 1 : 0;
+    if (::ioctlsocket(socket, FIONBIO, &mode) != 0)
+        THROW_LAST_SYS_ERROR_WSA("ioctlsocket(FIONBIO)");
+#else
     int flags = ::fcntl(socket, F_GETFL);
     if (flags == -1)
         THROW_LAST_SYS_ERROR("fcntl(F_GETFL)");
@@ -283,5 +352,6 @@ void setNonBlocking(SocketType socket, bool nonBlocking) //throw SysError
 
     if (::fcntl(socket, F_SETFL, flags) != 0)
         THROW_LAST_SYS_ERROR(nonBlocking ? "fcntl(F_SETFL, O_NONBLOCK)" : "fcntl(F_SETFL, ~O_NONBLOCK)");
+#endif
 }
 }

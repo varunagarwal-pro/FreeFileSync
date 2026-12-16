@@ -20,7 +20,11 @@
 #include "../ffs_paths.h"
 #include "../return_codes.h"
 
+#ifdef _WIN32
+    #include <objbase.h>
+#else
     #include <gtk/gtk.h>
+#endif
 
 using namespace zen;
 using namespace rts;
@@ -88,6 +92,9 @@ bool Application::OnInit()
     try { imageResourcesInit(appendPath(fff::getResourceDirPath(), Zstr("Icons.zip"))); }
     catch (const FileError& e) { logExtraError(e.toString()); } //not critical in this context
 
+#ifdef _WIN32
+    (void)::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+#else
     auto loadCSS = [&](const char* fileName)
     {
         GtkCssProvider* provider = ::gtk_css_provider_new();
@@ -135,6 +142,7 @@ bool Application::OnInit()
         oldHandler == SIG_ERR)
         logExtraError(_("Error during process initialization.") + L"\n\n" + formatSystemError("signal(SIGPIPE)", getLastError()));
     else assert(!oldHandler);
+#endif
 
     try { colorThemeInit(*this, globalCfg.appColorTheme); } //throw FileError
     catch (const FileError& e) { logExtraError(e.toString()); } //not critical in this context

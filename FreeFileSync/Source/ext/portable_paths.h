@@ -13,5 +13,5 @@ bool isPortableMode();
 // Returns the active configuration directory:
 //   - Portable mode: <InstallDir>/Data
 //   - Standard mode: std::nullopt (caller falls back to OS user config dir)
-zen::Zstring getPortableConfigDirPath();
+Zstring getPortableConfigDirPath();
 } // namespace ext

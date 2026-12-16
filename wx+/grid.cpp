@@ -19,7 +19,9 @@
 #include <zen/format_unit.h>
 #include "color_tools.h"
 #include "dc.h"
+#ifndef _WIN32
     #include <gtk/gtk.h>
+#endif
 
 using namespace zen;
 
@@ -172,7 +174,19 @@ int GridData::getBestSize(const wxReadOnlyDC& dc, size_t row, ColumnType colType
 
 wxRect GridData::drawCellBorder(wxDC& dc, const wxRect& rect) //returns remaining rectangle
 {
+#ifdef wxSYS_COLOUR_GRIDLINES
     drawRectangleBorder(dc, rect, wxSystemSettings::GetColour(wxSYS_COLOUR_GRIDLINES), dipToWxsize(1), wxRIGHT | wxBOTTOM);
+#else
+    const wxColor bg = wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW);
+    const wxColor fg = wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT);
+    const bool isDark = wxSystemSettings::GetAppearance().IsDark();
+    const double alpha = isDark ? 0.14 : 0.11;
+    const auto blend = [&](unsigned char b, unsigned char f) -> unsigned char {
+        return static_cast<unsigned char>(b * (1.0 - alpha) + f * alpha);
+    };
+    const wxColor gridLineCol(blend(bg.Red(), fg.Red()), blend(bg.Green(), fg.Green()), blend(bg.Blue(), fg.Blue()));
+    drawRectangleBorder(dc, rect, gridLineCol, dipToWxsize(1), wxRIGHT | wxBOTTOM);
+#endif
 
     return {rect.x, rect.y, rect.width - dipToWxsize(1), rect.height - dipToWxsize(1)};
 }
@@ -2042,6 +2056,19 @@ void Grid::showScrollBars(Grid::ScrollBarStatus horizontal, Grid::ScrollBarStatu
 
     //the following wxGTK approach is pretty much identical to wxWidgets 2.9 ShowScrollbars() code!
 
+#ifdef _WIN32
+    auto mapStatus = [](ScrollBarStatus sbStatus)
+    {
+        switch (sbStatus)
+        {
+            case SB_SHOW_AUTOMATIC: return wxSHOW_SB_DEFAULT;
+            case SB_SHOW_ALWAYS:    return wxSHOW_SB_ALWAYS;
+            case SB_SHOW_NEVER:     return wxSHOW_SB_NEVER;
+        }
+        return wxSHOW_SB_DEFAULT;
+    };
+    ShowScrollbars(mapStatus(horizontal), mapStatus(vertical));
+#else
     auto mapStatus = [](ScrollBarStatus sbStatus) -> GtkPolicyType
     {
         switch (sbStatus)
@@ -2062,6 +2089,7 @@ void Grid::showScrollBars(Grid::ScrollBarStatus horizontal, Grid::ScrollBarStatu
     ::gtk_scrolled_window_set_policy(scrollWin,
                                      mapStatus(horizontal),
                                      mapStatus(vertical));
+#endif
 
     updateWindowSizes();
 }

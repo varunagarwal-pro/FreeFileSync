@@ -209,3 +209,12 @@ void ext::ui_modernizer::install(wxApp& /*app*/, const wxString& /*appDisplayNam
         wxEvtHandler::AddFilter(guard.filter.get());
     }
 }
+
+void ext::ui_modernizer::refreshTheme()
+{
+    for (wxWindow* w : wxTopLevelWindows)
+    {
+        if (auto* tlw = dynamic_cast<wxTopLevelWindow*>(w))
+            applyModernStyle(tlw, true);
+    }
+}

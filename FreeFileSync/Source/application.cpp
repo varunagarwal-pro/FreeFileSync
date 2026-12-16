@@ -28,7 +28,12 @@
 #include "ffs_paths.h"
 #include "return_codes.h"
 
+#ifdef _WIN32
+    #include <winsock2.h>
+    #include <objbase.h>
+#else
     #include <gtk/gtk.h>
+#endif
 
 using namespace zen;
 using namespace fff;
@@ -149,6 +154,11 @@ bool Application::OnInit()
     try { imageResourcesInit(appendPath(getResourceDirPath(), Zstr("Icons.zip"))); }
     catch (const FileError& e) { logExtraError(e.toString()); } //not critical in this context
 
+#ifdef _WIN32
+    (void)::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    WSADATA wsaData{};
+    (void)::WSAStartup(MAKEWORD(2, 2), &wsaData);
+#else
     //GTK should already have been initialized by wxWidgets (see \src\gtk\app.cpp:wxApp::Initialize)
     auto loadCSS = [&](const char* fileName)
     {
@@ -197,6 +207,7 @@ bool Application::OnInit()
         oldHandler == SIG_ERR)
         logExtraError(_("Error during process initialization.") + L"\n\n" + formatSystemError("signal(SIGPIPE)", getLastError()));
     else assert(!oldHandler);
+#endif
 
     //Windows User Experience Interaction Guidelines: tool tips should have 5s timeout, info tips no timeout => compromise:
     wxToolTip::Enable(true); //wxWidgets screw-up: wxToolTip::SetAutoPop is no-op if global tooltip window is not yet constructed: wxToolTip::Enable creates it

@@ -19,6 +19,15 @@ add_compile_definitions(
     MAX_SFTP_OUTGOING_SIZE=30000
 )
 
+if(WIN32)
+    add_compile_definitions(
+        WIN32_LEAN_AND_MEAN
+        NOMINMAX
+        UNICODE
+        _UNICODE
+    )
+endif()
+
 add_compile_options(
     -O3
     -pipe
@@ -53,26 +62,13 @@ if(UNIX AND NOT APPLE)
 endif()
 
 set(FFS_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/FreeFileSync/Source")
+set(WIN32_PORT_DIR "${FFS_ROOT}/ext/win32/port")
 
+# Platform-agnostic shared sources
 set(FFS_SHARED_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/zen/argon2.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/zen/file_access.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/zen/file_io.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/zen/file_path.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/zen/file_traverser.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/zen/format_unit.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/zen/legacy_compiler.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/zen/process_exec.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/zen/process_priority.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/zen/recycler.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/zen/resolve_path.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/zen/shutdown.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/zen/sys_error.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/zen/sys_info.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/zen/sys_version.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/zen/thread.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/zen/zstring.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/wx+/darkmode.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/wx+/file_drop.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/wx+/graph.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/wx+/grid.cpp"
@@ -87,12 +83,51 @@ set(FFS_SHARED_SOURCES
     "${FFS_ROOT}/ext/ui_modernizer.cpp"
 )
 
+# Platform-specific OS layer: untouched upstream POSIX/GTK on Linux vs.
+# full native Win32 Zone-3 Sovereign implementations on Windows.
 if(WIN32)
     list(APPEND FFS_SHARED_SOURCES
+        "${WIN32_PORT_DIR}/file_access_win32.cpp"
+        "${WIN32_PORT_DIR}/file_io_win32.cpp"
+        "${WIN32_PORT_DIR}/file_path_win32.cpp"
+        "${WIN32_PORT_DIR}/file_traverser_win32.cpp"
+        "${WIN32_PORT_DIR}/process_exec_win32.cpp"
+        "${WIN32_PORT_DIR}/process_priority_win32.cpp"
+        "${WIN32_PORT_DIR}/recycler_win32.cpp"
+        "${WIN32_PORT_DIR}/resolve_path_win32.cpp"
+        "${WIN32_PORT_DIR}/shutdown_win32.cpp"
+        "${WIN32_PORT_DIR}/sys_error_win32.cpp"
+        "${WIN32_PORT_DIR}/sys_info_win32.cpp"
+        "${WIN32_PORT_DIR}/sys_version_win32.cpp"
+        "${WIN32_PORT_DIR}/thread_win32.cpp"
+        "${WIN32_PORT_DIR}/zstring_win32.cpp"
+        "${WIN32_PORT_DIR}/darkmode_win32.cpp"
+        "${WIN32_PORT_DIR}/icon_loader_win32.cpp"
         "${FFS_ROOT}/ext/win32/win32_hal.cpp"
         "${FFS_ROOT}/ext/win32/vss_snapshot.cpp"
         "${FFS_ROOT}/ext/win32/ffs_win32.rc"
     )
+    set(DIR_WATCHER_SOURCE "${WIN32_PORT_DIR}/dir_watcher_win32.cpp")
+else()
+    list(APPEND FFS_SHARED_SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/zen/file_access.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/zen/file_io.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/zen/file_path.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/zen/file_traverser.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/zen/process_exec.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/zen/process_priority.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/zen/recycler.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/zen/resolve_path.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/zen/shutdown.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/zen/sys_error.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/zen/sys_info.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/zen/sys_version.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/zen/thread.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/zen/zstring.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/wx+/darkmode.cpp"
+        "${FFS_ROOT}/base/icon_loader.cpp"
+    )
+    set(DIR_WATCHER_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/zen/dir_watcher.cpp")
 endif()
 
 set(FFS_SOURCES
@@ -117,7 +152,6 @@ set(FFS_SOURCES
     "${FFS_ROOT}/base/db_file.cpp"
     "${FFS_ROOT}/base/dir_lock.cpp"
     "${FFS_ROOT}/base/file_hierarchy.cpp"
-    "${FFS_ROOT}/base/icon_loader.cpp"
     "${FFS_ROOT}/base/multi_rename.cpp"
     "${FFS_ROOT}/base/parallel_scan.cpp"
     "${FFS_ROOT}/base/path_filter.cpp"
@@ -173,6 +207,7 @@ target_link_libraries(FreeFileSync PRIVATE
 
 set(RTS_SOURCES
     ${FFS_SHARED_SOURCES}
+    "${DIR_WATCHER_SOURCE}"
     "${FFS_ROOT}/RealTimeSync/application.cpp"
     "${FFS_ROOT}/RealTimeSync/config.cpp"
     "${FFS_ROOT}/RealTimeSync/folder_selector2.cpp"
@@ -181,7 +216,6 @@ set(RTS_SOURCES
     "${FFS_ROOT}/RealTimeSync/monitor.cpp"
     "${FFS_ROOT}/RealTimeSync/tray_menu.cpp"
     "${FFS_ROOT}/afs/abstract.cpp"
-    "${FFS_ROOT}/base/icon_loader.cpp"
     "${FFS_ROOT}/ffs_paths.cpp"
     "${FFS_ROOT}/icon_buffer.cpp"
     "${FFS_ROOT}/localization.cpp"
@@ -211,7 +245,11 @@ if(UNIX AND NOT APPLE)
         INSTALL_RPATH "\$ORIGIN/lib"
     )
 elseif(WIN32)
-    target_link_libraries(FreeFileSync PRIVATE dwmapi ole32 oleaut32 wbemuuid shell32 comctl32 ws2_32)
-    target_link_libraries(RealTimeSync PRIVATE dwmapi ole32 oleaut32 wbemuuid shell32 comctl32)
+    set(WIN32_SYS_LIBS
+        dwmapi ole32 oleaut32 wbemuuid shell32 comctl32 ws2_32
+        normaliz powrprof bcrypt gdi32 user32 advapi32 shlwapi uuid
+    )
+    target_link_libraries(FreeFileSync PRIVATE ${WIN32_SYS_LIBS})
+    target_link_libraries(RealTimeSync PRIVATE ${WIN32_SYS_LIBS})
     set_target_properties(FreeFileSync RealTimeSync PROPERTIES WIN32_EXECUTABLE TRUE)
 endif()

@@ -12,7 +12,18 @@
 
 namespace zen
 {
+#ifdef _WIN32
+    const char LINE_BREAK[] = "\r\n";
+    struct FileStatWin32
+    {
+        int64_t  st_size    = 0;
+        uint64_t st_ino     = 0;
+        timespec st_mtim    = {};
+        int64_t  st_blksize = 0;
+    };
+#else
     const char LINE_BREAK[] = "\n"; //since OS X Apple uses newline, too
+#endif
 
 /*  OS-buffered file I/O:
     - sequential read/write accesses
@@ -22,8 +33,15 @@ namespace zen
 class FileBase
 {
 public:
+#ifdef _WIN32
+    using FileHandle = void*;
+    static inline const FileHandle invalidFileHandle = reinterpret_cast<void*>(static_cast<intptr_t>(-1));
+    using StatType = FileStatWin32;
+#else
     using FileHandle = int;
     static const int invalidFileHandle = -1;
+    using StatType = struct stat;
+#endif
 
     FileHandle getHandle() { return hFile_; }
 
@@ -35,13 +53,13 @@ public:
 
     void close(); //throw FileError -> good place to catch errors when closing stream, otherwise called in ~FileBase()!
 
-    const struct stat& getStatBuffered(); //throw FileError
+    const StatType& getStatBuffered(); //throw FileError
 
 protected:
     FileBase(FileHandle handle, const Zstring& filePath) : hFile_(handle), filePath_(filePath) {}
     ~FileBase();
 
-    void setStatBuffered(const struct stat& fileInfo) { statBuf_ = fileInfo; }
+    void setStatBuffered(const StatType& fileInfo) { statBuf_ = fileInfo; }
 
 private:
     FileBase           (const FileBase&) = delete;
@@ -50,7 +68,7 @@ private:
     FileHandle hFile_ = invalidFileHandle;
     const Zstring filePath_;
     size_t blockSizeBuf_ = 0;
-    std::optional<struct stat> statBuf_;
+    std::optional<StatType> statBuf_;
 };
 
 //-----------------------------------------------------------------------------------------------
@@ -65,7 +83,7 @@ public:
     size_t tryRead(void* buffer, size_t bytesToRead); //throw FileError, ErrorFileLocked
 
 private:
-    FileInputPlain(const std::pair<FileBase::FileHandle, struct stat>& fileDetails, const Zstring& filePath);
+    FileInputPlain(const std::pair<FileBase::FileHandle, FileBase::StatType>& fileDetails, const Zstring& filePath);
 };
 
 

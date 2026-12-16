@@ -19,11 +19,14 @@
 #include "abstract_impl.h"
 #include "../base/icon_loader.h"
 
+#ifdef _WIN32
+    #include "../ext/win32/port/win32_common.h"
+#else
     #include <sys/vfs.h> //statfs
-
     #include <sys/stat.h>
     #include <dirent.h>
     #include <fcntl.h> //fallocate, fcntl
+#endif
 
 using namespace zen;
 using namespace fff;
@@ -84,7 +87,7 @@ struct NativeFileInfo
 };
 NativeFileInfo getNativeFileInfo(FileBase& file) //throw FileError
 {
-    const struct stat& fileInfo = file.getStatBuffered(); //throw FileError
+    const auto& fileInfo = file.getStatBuffered(); //throw FileError
     return
     {
         fileInfo.st_mtim,
@@ -100,6 +103,31 @@ struct FsItem
 };
 std::vector<FsItem> getDirContentFlat(const Zstring& dirPath) //throw FileError
 {
+#ifdef _WIN32
+    std::wstring pattern = ffs_win32::toAlwaysExtendedWin32Path(dirPath);
+    if (!pattern.empty() && pattern.back() != L'\\')
+        pattern += L'\\';
+    pattern += L'*';
+    WIN32_FIND_DATAW fd{};
+    HANDLE hFind = ::FindFirstFileExW(pattern.c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
+    if (hFind == INVALID_HANDLE_VALUE)
+    {
+        const DWORD ec = ::GetLastError();
+        if (ec == ERROR_FILE_NOT_FOUND || ec == ERROR_NO_MORE_FILES)
+            return {};
+        throw FileError(replaceCpy(_("Cannot open directory %x."), L"%x", fmtPath(dirPath)), formatSystemError("FindFirstFileExW", ec));
+    }
+    ZEN_ON_SCOPE_EXIT(::FindClose(hFind));
+    std::vector<FsItem> output;
+    do
+    {
+        if ((fd.cFileName[0] == L'.' && fd.cFileName[1] == L'\0') ||
+            (fd.cFileName[0] == L'.' && fd.cFileName[1] == L'.' && fd.cFileName[2] == L'\0'))
+            continue;
+        output.push_back({ffs_win32::wideToZstring(fd.cFileName)});
+    } while (::FindNextFileW(hFind, &fd));
+    return output;
+#else
     //no need to check for endless recursion:
     //1. Linux has a fixed limit on the number of symbolic links in a path
     //2. fails with "too many open files" or "path too long" before reaching stack overflow
@@ -167,6 +195,7 @@ std::vector<FsItem> getDirContentFlat(const Zstring& dirPath) //throw FileError
                     or WORSE: folders "test" and "Test" *both* incorrectly return the content of one of the two
                 => Update 2020-04-24: converting to NFC doesn't help: both NFD/NFC forms fail(ENOENT) lstat in FFS, AS WELL AS IN FINDER (silently skipped!) => macOS bug!         */
     }
+#endif
 }
 
 
@@ -179,6 +208,38 @@ struct FsItemDetails
 };
 FsItemDetails getItemDetails(const Zstring& itemPath) //throw FileError
 {
+#ifdef _WIN32
+    const std::wstring wPath = ffs_win32::toAlwaysExtendedWin32Path(itemPath);
+    WIN32_FILE_ATTRIBUTE_DATA fad{};
+    if (!::GetFileAttributesExW(wPath.c_str(), GetFileExInfoStandard, &fad))
+        THROW_LAST_FILE_ERROR(replaceCpy(_("Cannot read file attributes of %x."), L"%x", fmtPath(itemPath)), "GetFileAttributesExW");
+    ItemType type = (fad.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? ItemType::folder : ItemType::file;
+    if (fad.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
+    {
+        WIN32_FIND_DATAW fd{};
+        HANDLE hf = ::FindFirstFileW(wPath.c_str(), &fd);
+        if (hf != INVALID_HANDLE_VALUE)
+        {
+            ::FindClose(hf);
+            if (fd.dwReserved0 == IO_REPARSE_TAG_SYMLINK || fd.dwReserved0 == IO_REPARSE_TAG_MOUNT_POINT)
+                type = ItemType::symlink;
+        }
+    }
+    const uint64_t fsize = (static_cast<uint64_t>(fad.nFileSizeHigh) << 32) | fad.nFileSizeLow;
+    AFS::FingerPrint fp = 0;
+    if (type == ItemType::file)
+    {
+        HANDLE h = ::CreateFileW(wPath.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+        if (h != INVALID_HANDLE_VALUE)
+        {
+            BY_HANDLE_FILE_INFORMATION bhfi{};
+            if (::GetFileInformationByHandle(h, &bhfi))
+                fp = getFileFingerprint(ffs_win32::makeFileIndex(bhfi.nFileIndexHigh, bhfi.nFileIndexLow));
+            ::CloseHandle(h);
+        }
+    }
+    return {type, ffs_win32::fileTimeToTimeT(fad.ftLastWriteTime), fsize, fp};
+#else
     struct stat itemInfo = {};
     if (::lstat(itemPath.c_str(), &itemInfo) != 0) //lstat() does not resolve symlinks
         THROW_LAST_FILE_ERROR(replaceCpy(_("Cannot read file attributes of %x."), L"%x", fmtPath(itemPath)), "lstat");
@@ -189,6 +250,7 @@ FsItemDetails getItemDetails(const Zstring& itemPath) //throw FileError
             itemInfo.st_mtime,
             makeUnsigned(itemInfo.st_size),
             getFileFingerprint(itemInfo.st_ino)};
+#endif
 }
 
 
@@ -196,6 +258,21 @@ FsItemDetails getSymlinkTargetDetails(const Zstring& linkPath) //throw FileError
 {
     try
     {
+#ifdef _WIN32
+        const Zstring resolved = getSymlinkResolvedPath(linkPath);
+        const std::wstring wPath = ffs_win32::toAlwaysExtendedWin32Path(resolved);
+        HANDLE h = ::CreateFileW(wPath.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+        if (h == INVALID_HANDLE_VALUE)
+            THROW_LAST_SYS_ERROR("CreateFileW");
+        ZEN_ON_SCOPE_EXIT(::CloseHandle(h));
+        BY_HANDLE_FILE_INFORMATION bhfi{};
+        if (!::GetFileInformationByHandle(h, &bhfi))
+            THROW_LAST_SYS_ERROR("GetFileInformationByHandle");
+        const ItemType targetType = (bhfi.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? ItemType::folder : ItemType::file;
+        const uint64_t fsize = (static_cast<uint64_t>(bhfi.nFileSizeHigh) << 32) | bhfi.nFileSizeLow;
+        const AFS::FingerPrint fp = targetType == ItemType::folder ? 0 : getFileFingerprint(ffs_win32::makeFileIndex(bhfi.nFileIndexHigh, bhfi.nFileIndexLow));
+        return {targetType, ffs_win32::fileTimeToTimeT(bhfi.ftLastWriteTime), fsize, fp};
+#else
         struct stat itemInfo = {};
         if (::stat(linkPath.c_str(), &itemInfo) != 0)
             THROW_LAST_SYS_ERROR("stat");
@@ -207,6 +284,7 @@ FsItemDetails getSymlinkTargetDetails(const Zstring& linkPath) //throw FileError
                 itemInfo.st_mtime,
                 makeUnsigned(itemInfo.st_size),
                 filePrint};
+#endif
     }
     catch (const SysError& e)
     {

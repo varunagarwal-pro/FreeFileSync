@@ -150,7 +150,11 @@ TimeComp getUtcTime(time_t utc)
     utc -= secsPer400Years * cycles400;
 
     std::tm ctc = {};
+#ifdef _WIN32
+    if (::gmtime_s(&ctc, &utc) != 0)
+#else
     if (::gmtime_r(&utc, &ctc) == nullptr) //Linux, macOS: apparently NO limits (tested years 0 to 10.000!)
+#endif
         return TimeComp();
 
     ctc.tm_year += 400 * cycles400;
@@ -177,7 +181,11 @@ TimeComp getLocalTime(time_t utc)
     utc -= secsPer400Years * cycles400;
 
     std::tm ctc = {};
+#ifdef _WIN32
+    if (::localtime_s(&ctc, &utc) != 0)
+#else
     if (::localtime_r(&utc, &ctc) == nullptr)
+#endif
         return TimeComp();
 
     ctc.tm_year += 400 * cycles400;
@@ -217,7 +225,11 @@ std::pair<time_t, bool /*success*/> utcToTimeT(const TimeComp& tc)
     const int cycles400 = numeric::intDivFloor(ctc.tm_year + 1900 - 1970, 400);
     ctc.tm_year -= 400 * cycles400;
 
+#ifdef _WIN32
+    const time_t utc = ::_mkgmtime(&ctc);
+#else
     const time_t utc = ::timegm(&ctc);
+#endif
     if (utc == -1)
         return {};
 

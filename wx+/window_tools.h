@@ -14,7 +14,9 @@
 #include <wx/settings.h>
 #include "color_tools.h"
 #include "dc.h"
+#ifndef _WIN32
     #include <gtk/gtk.h>
+#endif
 
 namespace zen
 {
@@ -93,9 +95,11 @@ void fixSpinCtrl(wxSpinCtrl& spinCtrl)
 
 
     //-----------------------------------------------------------------------
+#ifndef _WIN32
     //there's no way to set width using GTK's CSS! =>
     spinCtrl.InvalidateBestSize();
     ::gtk_entry_set_width_chars(GTK_ENTRY(spinCtrl.m_widget), 3);
+#endif
 
 #if 0 //apparently not needed!?
     if (::gtk_check_version(3, 12, 0) == NULL)

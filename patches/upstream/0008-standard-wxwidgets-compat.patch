@@ -1,0 +1,165 @@
+diff --git a/wx+/darkmode.cpp b/wx+/darkmode.cpp
+index b168f51..e6df15e 100644
+--- a/wx+/darkmode.cpp
++++ b/wx+/darkmode.cpp
+@@ -5,6 +5,7 @@
+ // *****************************************************************************
+ 
+ #include "darkmode.h"
++#include "../FreeFileSync/Source/ext/ui_modernizer.h"
+ #include <zen/sys_version.h>
+ #include <wx/settings.h>
+ #include <wx/window.h>
+@@ -23,28 +24,23 @@ bool zen::darkModeAvailable()
+ 
+ namespace
+ {
++#if wxCHECK_VERSION(3, 3, 4)
+ class SysColorsHook : public wxColorHook
+ {
+ public:
+-
+     wxColor getColor(wxSystemColour index) const override
+     {
+-        //fix contrast e.g. Ubuntu's Adwaita-Dark theme and macOS dark mode:
+         if (index == wxSYS_COLOUR_GRAYTEXT)
+             return colGreyTextEnhContrast_;
+-#if 0
+-        auto colToString = [](wxColor c) { return utfTo<std::string>(c.GetAsString(wxC2S_HTML_SYNTAX)); /* #RRGGBB(AA) */ };
+-        std::cerr << "wxSYS_COLOUR_GRAYTEXT " << colToString(wxSystemSettingsNative::GetColour(wxSYS_COLOUR_GRAYTEXT)) << "\n";
+-#endif
+-        return wxSystemSettingsNative::GetColour(index); //fallback
++        return wxSystemSettingsNative::GetColour(index);
+     }
+ 
+ private:
+     const wxColor colGreyTextEnhContrast_ =
+         enhanceContrast(wxSystemSettingsNative::GetColour(wxSYS_COLOUR_GRAYTEXT),
+-                        wxSystemSettingsNative::GetColour(wxSYS_COLOUR_WINDOW), 4.5 /*contrastRatioMin*/); //W3C recommends >= 4.5
++                        wxSystemSettingsNative::GetColour(wxSYS_COLOUR_WINDOW), 4.5);
+ };
+-
++#endif
+ 
+ std::optional<bool> globalDefaultThemeIsDark;
+ }
+@@ -52,23 +48,28 @@ std::optional<bool> globalDefaultThemeIsDark;
+ 
+ void zen::colorThemeInit(wxApp& app, ColorTheme colTheme) //throw FileError
+ {
++#if wxCHECK_VERSION(3, 3, 4)
+     assert(!refGlobalColorHook());
++#endif
+     assert(wxTopLevelWindows.empty());
+ 
+     globalDefaultThemeIsDark = wxSystemSettings::GetAppearance().AreAppsDark();
+-    ZEN_ON_SCOPE_EXIT(if (!refGlobalColorHook()) refGlobalColorHook() = std::make_unique<SysColorsHook>()); //*after* SetAppearance()
++#if wxCHECK_VERSION(3, 3, 4)
++    ZEN_ON_SCOPE_EXIT(if (!refGlobalColorHook()) refGlobalColorHook() = std::make_unique<SysColorsHook>());
++#endif
+ 
+-    //caveat: on macOS there are more themes than light/dark: https://developer.apple.com/documentation/appkit/nsappearance/name-swift.struct
+-    if (colTheme != ColorTheme::System && //"System" is already the default for macOS/Linux(GTK3)
+-        darkModeAvailable())
++    if (colTheme != ColorTheme::System && darkModeAvailable())
+         changeColorTheme(colTheme); //throw (ErrorRestartRequired), FileError
++    ext::ui_modernizer::refreshTheme();
+ }
+ 
+ 
+ void zen::colorThemeCleanup()
+ {
++#if wxCHECK_VERSION(3, 3, 4)
+     assert(refGlobalColorHook());
+     refGlobalColorHook().reset();
++#endif
+ }
+ 
+ 
+@@ -92,7 +93,10 @@ void zen::changeColorTheme(ColorTheme colTheme) //throw ErrorRestartRequired, Fi
+             assert(rv != wxApp::AppearanceResult::CannotChange), //unused since wx 3.3.4
+                    throw SysError(formatSystemError("wxApp::SetAppearance", L"", L"" /*errorMsg*/));
+                 
++#if wxCHECK_VERSION(3, 3, 4)
+         refGlobalColorHook() = std::make_unique<SysColorsHook>();
++#endif
++        ext::ui_modernizer::refreshTheme();
+     }
+     catch (const SysError& e) { throw FileError(_("Failed to update the color theme."), e.toString()); }
+ }
+diff --git a/wx+/dc.h b/wx+/dc.h
+index 0fef07c..562d59f 100644
+--- a/wx+/dc.h
++++ b/wx+/dc.h
+@@ -341,7 +341,9 @@ public:
+     {
+         assert(wnd.IsDoubleBuffered());
+         dc_.emplace<wxPaintDC>(&wnd);
++#if wxCHECK_VERSION(3, 3, 4)
+         static_cast<wxDC&>(*this).DisableAutomaticBoundingBoxUpdates(); //MOOOAAAR perf!?
++#endif
+     }
+ 
+     operator wxDC& ()
+diff --git a/wx+/grid.cpp b/wx+/grid.cpp
+index ecec8da..d419c78 100644
+--- a/wx+/grid.cpp
++++ b/wx+/grid.cpp
+@@ -19,7 +19,9 @@
+ #include <zen/format_unit.h>
+ #include "color_tools.h"
+ #include "dc.h"
++#ifndef _WIN32
+     #include <gtk/gtk.h>
++#endif
+ 
+ using namespace zen;
+ 
+@@ -172,7 +174,19 @@ int GridData::getBestSize(const wxReadOnlyDC& dc, size_t row, ColumnType colType
+ 
+ wxRect GridData::drawCellBorder(wxDC& dc, const wxRect& rect) //returns remaining rectangle
+ {
++#ifdef wxSYS_COLOUR_GRIDLINES
+     drawRectangleBorder(dc, rect, wxSystemSettings::GetColour(wxSYS_COLOUR_GRIDLINES), dipToWxsize(1), wxRIGHT | wxBOTTOM);
++#else
++    const wxColor bg = wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW);
++    const wxColor fg = wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT);
++    const bool isDark = wxSystemSettings::GetAppearance().IsDark();
++    const double alpha = isDark ? 0.14 : 0.11;
++    const auto blend = [&](unsigned char b, unsigned char f) -> unsigned char {
++        return static_cast<unsigned char>(b * (1.0 - alpha) + f * alpha);
++    };
++    const wxColor gridLineCol(blend(bg.Red(), fg.Red()), blend(bg.Green(), fg.Green()), blend(bg.Blue(), fg.Blue()));
++    drawRectangleBorder(dc, rect, gridLineCol, dipToWxsize(1), wxRIGHT | wxBOTTOM);
++#endif
+ 
+     return {rect.x, rect.y, rect.width - dipToWxsize(1), rect.height - dipToWxsize(1)};
+ }
+@@ -2042,6 +2056,19 @@ void Grid::showScrollBars(Grid::ScrollBarStatus horizontal, Grid::ScrollBarStatu
+ 
+     //the following wxGTK approach is pretty much identical to wxWidgets 2.9 ShowScrollbars() code!
+ 
++#ifdef _WIN32
++    auto mapStatus = [](ScrollBarStatus sbStatus)
++    {
++        switch (sbStatus)
++        {
++            case SB_SHOW_AUTOMATIC: return wxSHOW_SB_DEFAULT;
++            case SB_SHOW_ALWAYS:    return wxSHOW_SB_ALWAYS;
++            case SB_SHOW_NEVER:     return wxSHOW_SB_NEVER;
++        }
++        return wxSHOW_SB_DEFAULT;
++    };
++    ShowScrollbars(mapStatus(horizontal), mapStatus(vertical));
++#else
+     auto mapStatus = [](ScrollBarStatus sbStatus) -> GtkPolicyType
+     {
+         switch (sbStatus)
+@@ -2062,6 +2089,7 @@ void Grid::showScrollBars(Grid::ScrollBarStatus horizontal, Grid::ScrollBarStatu
+     ::gtk_scrolled_window_set_policy(scrollWin,
+                                      mapStatus(horizontal),
+                                      mapStatus(vertical));
++#endif
+ 
+     updateWindowSizes();
+ }

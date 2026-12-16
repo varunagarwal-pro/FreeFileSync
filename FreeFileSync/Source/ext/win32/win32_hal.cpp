@@ -13,8 +13,8 @@
 #include <zen/i18n.h>
 #include <zen/sys_error.h>
 
-#ifndef DWMWA_USE_IMMUTABLE_DARK_MODE
-#define DWMWA_USE_IMMUTABLE_DARK_MODE 20
+#ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
+#define DWMWA_USE_IMMERSIVE_DARK_MODE 20
 #endif
 #ifndef DWMWA_WINDOW_CORNER_PREFERENCE
 #define DWMWA_WINDOW_CORNER_PREFERENCE 33
@@ -158,7 +158,7 @@ void ext::win32::applyDwmTheme(void* hwndRaw, bool isDark)
         return;
     HWND hwnd = static_cast<HWND>(hwndRaw);
     const BOOL darkVal = isDark ? TRUE : FALSE;
-    (void)::DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMUTABLE_DARK_MODE, &darkVal, sizeof(darkVal));
+    (void)::DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &darkVal, sizeof(darkVal));
     const int cornerPref = DWMWCP_ROUND;
     (void)::DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &cornerPref, sizeof(cornerPref));
 }

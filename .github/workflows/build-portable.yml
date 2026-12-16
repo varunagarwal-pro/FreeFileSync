@@ -85,6 +85,7 @@ jobs:
           mkdir -p "dist/${PKG}/Bin/lib" "dist/${PKG}/Resources" "dist/${PKG}/Data"
           cp build-linux/FreeFileSync build-linux/RealTimeSync "dist/${PKG}/Bin/"
           cp -r FreeFileSync/Build/Resources/* "dist/${PKG}/Resources/"
+          cp License.txt LICENSE-AGPLv3.txt Changelog.txt README.md "dist/${PKG}/"
           touch "dist/${PKG}/portable.flag"
 
           # Bundle non-glibc shared libraries for true distro-independent portability
@@ -135,7 +136,6 @@ jobs:
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ninja
             mingw-w64-ucrt-x86_64-ccache
-            mingw-w64-ucrt-x86_64-wxwidgets3.2-msw
             mingw-w64-ucrt-x86_64-openssl
             mingw-w64-ucrt-x86_64-curl
             mingw-w64-ucrt-x86_64-libssh2
@@ -143,7 +143,35 @@ jobs:
             mingw-w64-ucrt-x86_64-pkgconf
             mingw-w64-ucrt-x86_64-python
             mingw-w64-ucrt-x86_64-python-pillow
+            tar
+            bzip2
             zip
+
+      - name: Cache wxWidgets 3.3.0 (Windows x64 UCRT64)
+        id: cache-wx-win64
+        uses: actions/cache@v4
+        with:
+          path: /c/wxwidgets-3.3-ucrt64
+          key: wxwidgets-3.3.0-win64-ucrt64-gcc-v1
+
+      - name: Build wxWidgets 3.3.0 (on cache miss)
+        if: steps.cache-wx-win64.outputs.cache-hit != 'true'
+        run: |
+          curl -sSL https://github.com/wxWidgets/wxWidgets/releases/download/v3.3.0/wxWidgets-3.3.0.tar.bz2 -o /tmp/wx.tar.bz2
+          mkdir -p /tmp/wx-src && tar -xjf /tmp/wx.tar.bz2 -C /tmp/wx-src --strip-components=1
+          cmake -S /tmp/wx-src -B /tmp/wx-build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=C:/wxwidgets-3.3-ucrt64 \
+            -DwxBUILD_SHARED=ON \
+            -DwxUSE_WEBVIEW=OFF \
+            -DwxUSE_REGEX=builtin \
+            -DwxUSE_ZLIB=builtin \
+            -DwxUSE_EXPAT=builtin \
+            -DwxUSE_LIBJPEG=builtin \
+            -DwxUSE_LIBPNG=builtin \
+            -DwxUSE_LIBTIFF=builtin
+          cmake --build /tmp/wx-build -j"$(nproc)"
+          cmake --install /tmp/wx-build
 
       - name: Apply Zone-4 Overlays (Icons & CSS)
         run: |
@@ -152,7 +180,9 @@ jobs:
 
       - name: Configure & Build (UCRT64 C++26, -O3, LTO, 64-bit)
         run: |
+          export PATH="/c/wxwidgets-3.3-ucrt64/bin:/c/wxwidgets-3.3-ucrt64/lib/gcc_x64_dll:$PATH"
           cmake -S . -B build-win64 -G Ninja \
+            -DCMAKE_PREFIX_PATH="C:/wxwidgets-3.3-ucrt64" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
@@ -165,11 +195,13 @@ jobs:
           mkdir -p "dist/${PKG}/Bin" "dist/${PKG}/Resources" "dist/${PKG}/Data"
           cp build-win64/FreeFileSync.exe build-win64/RealTimeSync.exe "dist/${PKG}/Bin/"
           cp -r FreeFileSync/Build/Resources/* "dist/${PKG}/Resources/"
+          cp License.txt LICENSE-AGPLv3.txt Changelog.txt README.md "dist/${PKG}/"
           touch "dist/${PKG}/portable.flag"
 
-          # Bundle required UCRT64 runtime DLLs alongside executables
+          # Bundle required UCRT64 + wxWidgets 3.3 runtime DLLs alongside executables
+          export PATH="/c/wxwidgets-3.3-ucrt64/bin:/c/wxwidgets-3.3-ucrt64/lib/gcc_x64_dll:$PATH"
           for exe in "dist/${PKG}/Bin/FreeFileSync.exe" "dist/${PKG}/Bin/RealTimeSync.exe"; do
-            ldd "$exe" | awk '/\/ucrt64\/bin\// {print $3}' | while read -r dll; do
+            ldd "$exe" | awk '/(\/ucrt64\/bin\/|\/wxwidgets-3\.3-ucrt64\/)/ {print $3}' | while read -r dll; do
               cp -n "$dll" "dist/${PKG}/Bin/" || true
             done
           done

@@ -7,7 +7,6 @@
 #endif
 #include <windows.h>
 #include <oleauto.h>
-#include <comdef.h>
 #include <wbemidl.h>
 #include <cwctype>
 

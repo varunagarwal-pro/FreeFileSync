@@ -8,7 +8,11 @@
 #include <functional>
 #include "sys_error.h"
     #include <bit>
+#ifdef _WIN32
+    #include <malloc.h>
+#else
     #include <unistd.h> //sysconf
+#endif
 //keep header clean from specific stream implementations! (e.g.file_io.h)! used by abstract.h!
 
 namespace zen
@@ -306,8 +310,17 @@ void unbufferedSave(const BinContainer& cont,
 }
 
 [[nodiscard]] inline
-void* allocPageAligned(size_t size) //deallocate with ::free()
+void* allocPageAligned(size_t size)
 {
+#ifdef _WIN32
+    SYSTEM_INFO si{};
+    ::GetSystemInfo(&si);
+    const size_t alignment = si.dwPageSize ? static_cast<size_t>(si.dwPageSize) : 4096;
+    void* rawBuf = ::_aligned_malloc(size, alignment);
+    if (!rawBuf)
+        throw BadAllocWithSize(size);
+    return rawBuf;
+#else
     const long pageSize = ::sysconf(_SC_PAGESIZE); //-1 on error
     if (pageSize <= 0)
         throw std::runtime_error("sysconf(_SC_PAGESIZE) failed");
@@ -325,6 +338,16 @@ void* allocPageAligned(size_t size) //deallocate with ::free()
             throw std::runtime_error("posix_memalign(" + numberTo<std::string>(alignment) + ", " + numberTo<std::string>(size) + "): invalid alignment");
     }
     return rawBuf;
+#endif
+}
+
+inline void freePageAligned(void* p)
+{
+#ifdef _WIN32
+    ::_aligned_free(p);
+#else
+    ::free(p);
+#endif
 }
 
 
@@ -351,7 +374,7 @@ uint64_t /*streamSize*/ unbufferedStreamCopy(Function1 tryRead /*(void* buffer, 
     //macOS: - tryRead/tryWrite require page-aligned buffer for F_NOCACHE: https://developer.apple.com/forums/thread/25464#85794022
     //       - alas: 1. "blockSize % page size = 0" not guaranteed (see comment above) 2. short reads/writes possible
     void* rawBuf = allocPageAligned(bufCapacity); //throw std::bad_alloc
-    ZEN_ON_SCOPE_EXIT(::free(rawBuf));
+    ZEN_ON_SCOPE_EXIT(freePageAligned(rawBuf));
     std::byte* const buf = static_cast<std::byte*>(rawBuf); //reinterpret_cast<void**> for posix_memalign() would be UB!
 
     uint64_t streamSize = 0;

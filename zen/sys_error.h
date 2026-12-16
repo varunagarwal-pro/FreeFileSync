@@ -10,19 +10,36 @@
 #include "zstring.h"     //
 #include "extra_log.h"   //
 
+#ifdef _WIN32
+    #ifndef WIN32_LEAN_AND_MEAN
+    #define WIN32_LEAN_AND_MEAN
+    #endif
+    #ifndef NOMINMAX
+    #define NOMINMAX
+    #endif
+    #include <windows.h>
+    #include <cerrno>
+#else
     #include <glib.h>
     #include <cerrno>
+#endif
 
 namespace zen
 {
 //evaluate GetLastError()/errno and assemble specific error message
+#ifdef _WIN32
+    using ErrorCode = DWORD;
+#else
     using ErrorCode = int;
+#endif
 
 ErrorCode getLastError();
 
 std::wstring formatSystemError(const std::string& functionName, const std::wstring& errorCode, const std::wstring& errorMsg);
 std::wstring formatSystemError(const std::string& functionName, ErrorCode ec);
+#ifndef _WIN32
     std::wstring formatGlibError(const std::string& functionName, GError* error);
+#endif
 
 
 //A low-level exception class giving (non-translated) detail information only - same conceptional level like "GetLastError()"!
@@ -58,7 +75,11 @@ private:
 inline
 ErrorCode getLastError()
 {
+#ifdef _WIN32
+    return ::GetLastError();
+#else
     return errno; //don't use "::" prefix, errno is a macro!
+#endif
 }
 
 
