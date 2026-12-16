@@ -158,13 +158,14 @@ class FluentUiEventFilter final : public wxEventFilter
 public:
     int FilterEvent(wxEvent& event) override
     {
-        if (!wxTheApp || wxTheApp->IsBeingDeleted())
+        if (!wxTheApp)
             return Event_Skip;
         const wxEventType type = event.GetEventType();
         if (type == wxEVT_SHOW)
         {
             if (auto* tlw = dynamic_cast<wxTopLevelWindow*>(event.GetEventObject()))
-                applyModernStyle(tlw, false);
+                if (!tlw->IsBeingDeleted())
+                    applyModernStyle(tlw, false);
         }
         else if (type == wxEVT_DESTROY)
         {

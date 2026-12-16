@@ -48,8 +48,14 @@ endif()
 
 find_package(Threads REQUIRED)
 find_package(PkgConfig REQUIRED)
-find_package(wxWidgets REQUIRED COMPONENTS std aui richtext)
-include(${wxWidgets_USE_FILE})
+if(WIN32)
+    find_package(wxWidgets CONFIG REQUIRED COMPONENTS core base aui richtext html adv xml)
+    set(WX_LIBRARIES wx::core wx::base wx::aui wx::richtext wx::html wx::adv wx::xml)
+else()
+    find_package(wxWidgets REQUIRED COMPONENTS std aui richtext)
+    include(${wxWidgets_USE_FILE})
+    set(WX_LIBRARIES ${wxWidgets_LIBRARIES})
+endif()
 
 pkg_check_modules(OPENSSL REQUIRED IMPORTED_TARGET openssl)
 pkg_check_modules(CURL    REQUIRED IMPORTED_TARGET libcurl)
@@ -198,7 +204,7 @@ target_include_directories(FreeFileSync PRIVATE
 )
 target_link_libraries(FreeFileSync PRIVATE
     Threads::Threads
-    ${wxWidgets_LIBRARIES}
+    ${WX_LIBRARIES}
     PkgConfig::OPENSSL
     PkgConfig::CURL
     PkgConfig::IDN2
@@ -230,7 +236,7 @@ target_include_directories(RealTimeSync PRIVATE
 )
 target_link_libraries(RealTimeSync PRIVATE
     Threads::Threads
-    ${wxWidgets_LIBRARIES}
+    ${WX_LIBRARIES}
 )
 
 if(UNIX AND NOT APPLE)
