@@ -51,6 +51,8 @@ ALLOWED_ZONE1_PATCHED_FILES = {
     "FreeFileSync/Source/afs/gdrive.cpp",
     "FreeFileSync/Source/afs/sftp.cpp",
     "FreeFileSync/Source/base/dir_lock.cpp",
+    "libcurl/curl_wrap.cpp",
+    "zen/format_unit.cpp",
 }
 
 ALLOWED_ZONE4_REPLACED_RESOURCES = {
