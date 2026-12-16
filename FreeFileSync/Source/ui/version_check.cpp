@@ -20,7 +20,9 @@
     #include <zen/symlink_target.h>
     #include <zen/build_info.h>
     #include <wx/uilocale.h>
+#ifndef _WIN32
     #include <gtk/gtk.h>
+#endif
 
 
 using namespace zen;

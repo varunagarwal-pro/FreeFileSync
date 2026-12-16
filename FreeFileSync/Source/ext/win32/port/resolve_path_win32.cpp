@@ -59,13 +59,14 @@ Zstring expandVolumeName(const Zstring& pathPhrase)
     if (pathPhrase.size() < 3 || pathPhrase[0] != '[')
         return pathPhrase;
 
-    const size_t closeBracket = pathPhrase.find(']', 1);
-    if (closeBracket == Zstring::npos)
+    const ZstringView sv(pathPhrase.data(), pathPhrase.size());
+    const size_t closeBracket = sv.find(']', 1);
+    if (closeBracket == ZstringView::npos)
         return pathPhrase;
 
-    const Zstring targetVolLabel = pathPhrase.substr(1, closeBracket - 1);
-    const Zstring rest = pathPhrase.substr(closeBracket + 1);
-    const std::wstring wTarget = ffs_win32::utf8ToWide(std::string_view(targetVolLabel.data(), targetVolLabel.size()));
+    const ZstringView targetVolLabel = sv.substr(1, closeBracket - 1);
+    const Zstring rest(sv.substr(closeBracket + 1));
+    const std::wstring wTarget = ffs_win32::utf8ToWide(targetVolLabel);
 
     wchar_t volName[MAX_PATH] = {};
     HANDLE hFind = ::FindFirstVolumeW(volName, MAX_PATH);
@@ -103,31 +104,32 @@ Zstring expandVolumeName(const Zstring& pathPhrase)
 
 Zstring zen::expandMacros(const Zstring& text)
 {
+    const ZstringView sv(text.data(), text.size());
     Zstring output;
     size_t pos = 0;
-    while (pos < text.size())
+    while (pos < sv.size())
     {
-        const size_t pct1 = text.find('%', pos);
-        if (pct1 == Zstring::npos)
+        const size_t pct1 = sv.find('%', pos);
+        if (pct1 == ZstringView::npos)
         {
-            output.append(text, pos, text.size() - pos);
+            output.append(sv.data() + pos, sv.size() - pos);
             break;
         }
-        output.append(text, pos, pct1 - pos);
-        const size_t pct2 = text.find('%', pct1 + 1);
-        if (pct2 == Zstring::npos)
+        output.append(sv.data() + pos, pct1 - pos);
+        const size_t pct2 = sv.find('%', pct1 + 1);
+        if (pct2 == ZstringView::npos)
         {
-            output.append(text, pct1, text.size() - pct1);
+            output.append(sv.data() + pct1, sv.size() - pct1);
             break;
         }
 
-        const Zstring name = text.substr(pct1 + 1, pct2 - pct1 - 1);
+        const Zstring name(sv.substr(pct1 + 1, pct2 - pct1 - 1));
         if (!name.empty())
         {
             if (const auto val = expandBuiltInMacro(name))
                 output += *val;
             else
-                output.append(text, pct1, pct2 - pct1 + 1);
+                output.append(sv.data() + pct1, pct2 - pct1 + 1);
         }
         else
             output += Zstr("%%");
@@ -151,7 +153,7 @@ Zstring zen::getResolvedFilePath(const Zstring& pathPhrase)
     path = expandVolumeName(path);
 
     // Strip redundant trailing backslashes (except drive root "C:\")
-    while (path.size() > 3 && path.back() == '\\')
+    while (path.size() > 3 && path[path.size() - 1] == '\\')
         path.pop_back();
 
     // Resolve relative paths via GetFullPathNameW
@@ -180,27 +182,29 @@ std::vector<Zstring> zen::getPathPhraseAliases(const Zstring& itemPath)
     if (itemPath.empty())
         return aliases;
 
+    const ZstringView itemSv(itemPath.data(), itemPath.size());
+
     // Suggest %USERPROFILE% alias if inside user home
     try
     {
         const Zstring home = getUserHome();
-        if (!home.empty() && itemPath.size() >= home.size() &&
-            compareNativePath(itemPath.substr(0, home.size()), home) == std::weak_ordering::equivalent)
+        if (!home.empty() && itemSv.size() >= home.size() &&
+            compareNativePath(Zstring(itemSv.substr(0, home.size())), home) == std::weak_ordering::equivalent)
         {
-            aliases.push_back(Zstr("%USERPROFILE%") + itemPath.substr(home.size()));
+            aliases.push_back(Zstr("%USERPROFILE%") + Zstring(itemSv.substr(home.size())));
         }
     }
     catch (const FileError&) {}
 
     // Suggest [VolumeName] alias if drive has a label
-    if (itemPath.size() >= 3 && itemPath[1] == ':' && itemPath[2] == '\\')
+    if (itemSv.size() >= 3 && itemSv[1] == ':' && itemSv[2] == '\\')
     {
-        const std::wstring rootW = ffs_win32::utf8ToWide(std::string_view(itemPath.data(), 3));
+        const std::wstring rootW = ffs_win32::utf8ToWide(itemSv.substr(0, 3));
         wchar_t volLabel[MAX_PATH] = {};
         if (::GetVolumeInformationW(rootW.c_str(), volLabel, MAX_PATH, nullptr, nullptr, nullptr, nullptr, 0) &&
             volLabel[0] != L'\0')
         {
-            aliases.push_back(Zstr("[") + ffs_win32::wideToZstring(volLabel) + Zstr("]") + itemPath.substr(2));
+            aliases.push_back(Zstr("[") + ffs_win32::wideToZstring(volLabel) + Zstr("]") + Zstring(itemSv.substr(2)));
         }
     }
 

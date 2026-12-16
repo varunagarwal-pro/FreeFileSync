@@ -11,7 +11,9 @@
 #include <wx/dirdlg.h>
 #include <wx+/popup_dlg.h>
 #include <zen/resolve_path.h>
+#ifndef _WIN32
     #include <gtk/gtk.h>
+#endif
 
 using namespace zen;
 using namespace rts;
@@ -60,8 +62,10 @@ FolderSelector2::FolderSelector2(wxWindow*     parent,
     staticText_(staticText)
 {
     //file drag and drop directly into the text control unhelpfully inserts in format "file://..<cr><nl>"; see folder_history_box.cpp
+#ifndef _WIN32
     if (GtkWidget* widget = folderPathCtrl.GetConnectWidget())
         ::gtk_drag_dest_unset(widget);
+#endif
 
     setupFileDrop(dropWindow_);
     dropWindow_.Bind(EVENT_DROP_FILE, &FolderSelector2::onFilesDropped, this);

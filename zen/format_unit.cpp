@@ -12,10 +12,20 @@
 #include "globals.h"
 #include "utf.h"
 
+#ifdef _WIN32
+    #ifndef WIN32_LEAN_AND_MEAN
+        #define WIN32_LEAN_AND_MEAN
+    #endif
+    #ifndef NOMINMAX
+        #define NOMINMAX
+    #endif
+    #include <windows.h>
+#else
     #include <iostream>
     #include <langinfo.h>
     #include <clocale> //thousands separator
     #include "utf.h"   //
+#endif
 
 using namespace zen;
 
@@ -168,9 +178,51 @@ std::wstring zen::formatProgressPercent(double fraction, int decPlaces)
 
 std::wstring zen::formatNumber(int64_t n)
 {
+#ifdef _WIN32
+    const std::wstring rawNum = numberTo<std::wstring>(n);
+
+    wchar_t decSep[16]  = L".";
+    wchar_t thouSep[16] = L",";
+    wchar_t grpBuf[32]  = L"3;0";
+    DWORD negOrder = 1;
+    ::GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_SDECIMAL,  decSep,  static_cast<int>(std::size(decSep)));
+    ::GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_STHOUSAND, thouSep, static_cast<int>(std::size(thouSep)));
+    ::GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_SGROUPING, grpBuf,  static_cast<int>(std::size(grpBuf)));
+    ::GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_INEGNUMBER | LOCALE_RETURN_NUMBER,
+                      reinterpret_cast<LPWSTR>(&negOrder), sizeof(negOrder) / sizeof(wchar_t));
+
+    UINT grouping = 0;
+    for (const wchar_t* p = grpBuf; *p; ++p)
+        if (*p >= L'1' && *p <= L'9')
+            grouping = grouping * 10 + static_cast<UINT>(*p - L'0');
+    if (grouping == 0 && grpBuf[0] == L'3')
+        grouping = 3;
+
+    NUMBERFMTW fmt{};
+    fmt.NumDigits     = 0;
+    fmt.LeadingZero   = 1;
+    fmt.Grouping      = grouping;
+    fmt.lpDecimalSep  = decSep;
+    fmt.lpThousandSep = thouSep;
+    fmt.NegativeOrder = negOrder;
+
+    const int needed = ::GetNumberFormatEx(LOCALE_NAME_USER_DEFAULT, 0, rawNum.c_str(), &fmt, nullptr, 0);
+    if (needed > 0)
+    {
+        std::wstring out(static_cast<size_t>(needed), L'\0');
+        const int written = ::GetNumberFormatEx(LOCALE_NAME_USER_DEFAULT, 0, rawNum.c_str(), &fmt, out.data(), needed);
+        if (written > 0)
+        {
+            out.resize(static_cast<size_t>(written - 1));
+            return out;
+        }
+    }
+    return rawNum;
+#else
     //::setlocale (LC_ALL, ""); -> see localization.cpp::wxWidgetsLocale
     static_assert(sizeof(long long int) == sizeof(n));
     return printNumber<std::wstring>(L"%'lld", n); //considers grouping (')
+#endif
 }
 
 
@@ -206,6 +258,14 @@ std::wstring zen::formatUtcToLocalTime(time_t utcTime)
 
 WeekDay impl::getFirstDayOfWeekImpl() //throw SysError
 {
+#ifdef _WIN32
+    DWORD firstDay = 0; //[0-Monday, 6-Sunday]
+    if (::GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_IFIRSTDAYOFWEEK | LOCALE_RETURN_NUMBER,
+                          reinterpret_cast<LPWSTR>(&firstDay), sizeof(firstDay) / sizeof(wchar_t)) == 0)
+        THROW_LAST_SYS_ERROR("GetLocaleInfoEx(LOCALE_IFIRSTDAYOFWEEK)");
+    ASSERT_SYSERROR(firstDay <= 6);
+    return static_cast<WeekDay>(firstDay);
+#else
     /*  testing: change locale via command line
         ---------------------------------------
         LC_TIME=en_DK.utf8    => Monday
@@ -217,6 +277,7 @@ WeekDay impl::getFirstDayOfWeekImpl() //throw SysError
     const int weekDayStartMonday = (weekDayStartSunday - 2 + 7) % 7; //[0-Monday, 6-Sunday]  7 == 0 in Z_7
 
     return static_cast<WeekDay>(weekDayStartMonday);
+#endif
 }
 
 

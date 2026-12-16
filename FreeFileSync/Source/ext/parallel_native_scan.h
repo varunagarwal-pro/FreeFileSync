@@ -14,6 +14,6 @@ namespace ext
 // Thread-safe: all AFS::TraverserCallback invocations are serialized per root
 // workload while kernel directory/stat I/O executes concurrently across parallelOps threads.
 void traverseFolderRecursiveParallel(
-    const std::vector<std::pair<Zstring, std::shared_ptr<fff::AFS::TraverserCallback>>>& workload,
+    const std::vector<std::pair<Zstring, std::shared_ptr<fff::AbstractFileSystem::TraverserCallback>>>& workload,
     size_t parallelOps);
 } // namespace ext

@@ -22,7 +22,9 @@
 #include "../ffs_paths.h"
 #include "../version/version.h"
 
+#ifndef _WIN32
     #include <gtk/gtk.h>
+#endif
 
 using namespace zen;
 using namespace rts;

@@ -22,7 +22,12 @@
 #include <zen/zlib_wrap.h>
 #include "abstract_impl.h"
 #include "init_curl_libssh2.h"
+#ifdef _WIN32
+    #include <winsock2.h>
+    using pollfd = WSAPOLLFD;
+#else
     #include <poll.h>
+#endif
 
 using namespace zen;
 using namespace fff;
@@ -484,8 +489,12 @@ GdriveAccessInfo gdriveAuthorizeAccess(const std::string& gdriveLoginHint, const
     const auto getBoundSocket = [](const auto& /*::addrinfo*/ ai)
     {
         SocketType testSocket = ::socket(ai.ai_family,    //int socket_family
+#ifdef _WIN32
+                                         ai.ai_socktype,  //int socket_type
+#else
                                          SOCK_CLOEXEC |
                                          ai.ai_socktype,  //int socket_type
+#endif
                                          ai.ai_protocol); //int protocol
         if (testSocket == invalidSocket)
             THROW_LAST_SYS_ERROR_WSA("socket");
@@ -581,8 +590,13 @@ GdriveAccessInfo gdriveAuthorizeAccess(const std::string& gdriveLoginHint, const
             const int waitTimeMs = 100;
             pollfd fds[] = {{socket, POLLIN}};
 
+#ifdef _WIN32
+            const char* functionName = "WSAPoll";
+            const int rv = ::WSAPoll(fds, static_cast<ULONG>(std::size(fds)), waitTimeMs);
+#else
             const char* functionName = "poll";
             const int rv = ::poll(fds, std::size(fds), waitTimeMs); //int timeout
+#endif
             if (rv < 0)
                 THROW_LAST_SYS_ERROR_WSA(functionName);
             else if (rv != 0)
@@ -590,10 +604,14 @@ GdriveAccessInfo gdriveAuthorizeAccess(const std::string& gdriveLoginHint, const
             //else: time-out!
         }
         //potential race! if the connection is gone right after ::select() and before ::accept(), latter will hang
-        const int clientSocket = ::accept4(socket,        //int sockfd
-                                           nullptr,       //sockaddr* addr
-                                           nullptr,       //socklen_t* addrlen
-                                           SOCK_CLOEXEC); //int flags
+#ifdef _WIN32
+        const SocketType clientSocket = ::accept(socket, nullptr, nullptr);
+#else
+        const SocketType clientSocket = ::accept4(socket,        //int sockfd
+                                                  nullptr,       //sockaddr* addr
+                                                  nullptr,       //socklen_t* addrlen
+                                                  SOCK_CLOEXEC); //int flags
+#endif
         if (clientSocket == invalidSocket)
             THROW_LAST_SYS_ERROR_WSA("accept");
 

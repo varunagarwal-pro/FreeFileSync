@@ -101,6 +101,14 @@ Zstring ansiToUtfEncoding(const std::string_view str) //throw SysError
 {
     if (str.empty()) return {};
 
+#ifdef _WIN32
+    const int wLen = ::MultiByteToWideChar(28591 /*ISO-8859-1*/, 0, str.data(), static_cast<int>(str.size()), nullptr, 0);
+    if (wLen <= 0)
+        THROW_LAST_SYS_ERROR("MultiByteToWideChar(LATIN1)");
+    std::wstring wide(static_cast<size_t>(wLen), L'\0');
+    ::MultiByteToWideChar(28591, 0, str.data(), static_cast<int>(str.size()), wide.data(), wLen);
+    return utfTo<Zstring>(wide);
+#else
     gsize bytesWritten = 0; //not including the terminating null
 
     GError* error = nullptr;
@@ -119,6 +127,7 @@ Zstring ansiToUtfEncoding(const std::string_view str) //throw SysError
     ZEN_ON_SCOPE_EXIT(::g_free(utfStr));
 
     return {utfStr, bytesWritten};
+#endif
 
 
 }
@@ -130,6 +139,16 @@ std::string utfToAnsiEncoding(const Zstring& str) //throw SysError
 
     const Zstring& strNorm = getUnicodeNormalForm(str); //convert to pre-composed *before* attempting conversion
 
+#ifdef _WIN32
+    const std::wstring wide = utfTo<std::wstring>(strNorm);
+    BOOL usedDefault = FALSE;
+    const int aLen = ::WideCharToMultiByte(28591 /*ISO-8859-1*/, 0, wide.data(), static_cast<int>(wide.size()), nullptr, 0, nullptr, &usedDefault);
+    if (aLen <= 0 || usedDefault)
+        throw SysError(formatSystemError("WideCharToMultiByte(LATIN1)", L"", L"String cannot be encoded in LATIN1."));
+    std::string ansi(static_cast<size_t>(aLen), '\0');
+    ::WideCharToMultiByte(28591, 0, wide.data(), static_cast<int>(wide.size()), ansi.data(), aLen, nullptr, nullptr);
+    return ansi;
+#else
     gsize bytesWritten = 0; //not including the terminating null
 
     GError* error = nullptr;
@@ -148,6 +167,7 @@ std::string utfToAnsiEncoding(const Zstring& str) //throw SysError
     ZEN_ON_SCOPE_EXIT(::g_free(ansiStr));
 
     return {ansiStr, bytesWritten};
+#endif
 
 }
 

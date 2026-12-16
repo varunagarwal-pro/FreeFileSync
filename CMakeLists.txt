@@ -61,6 +61,7 @@ pkg_check_modules(OPENSSL REQUIRED IMPORTED_TARGET openssl)
 pkg_check_modules(CURL    REQUIRED IMPORTED_TARGET libcurl)
 pkg_check_modules(IDN2    REQUIRED IMPORTED_TARGET libidn2)
 pkg_check_modules(SSH2    REQUIRED IMPORTED_TARGET libssh2)
+pkg_check_modules(ZLIB    REQUIRED IMPORTED_TARGET zlib)
 
 if(UNIX AND NOT APPLE)
     pkg_check_modules(GTK3 REQUIRED IMPORTED_TARGET gtk+-3.0)
@@ -209,6 +210,7 @@ target_link_libraries(FreeFileSync PRIVATE
     PkgConfig::CURL
     PkgConfig::IDN2
     PkgConfig::SSH2
+    PkgConfig::ZLIB
 )
 
 set(RTS_SOURCES

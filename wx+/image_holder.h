@@ -6,7 +6,9 @@
 #pragma once
 
 #include <memory>
+#ifndef _WIN32
     #include <gio/gio.h>
+#endif
 //used by fs/abstract.h => check carefully before adding dependencies!
 //DO NOT add any wx/wx+ includes!
 
@@ -49,6 +51,17 @@ private:
 
 struct FileIconHolder
 {
+#ifdef _WIN32
+    FileIconHolder() = default;
+    FileIconHolder(ImageHolder&& ih, int maxSz) :
+        image(std::move(ih)),
+        maxSize(maxSz) {}
+
+    ImageHolder image;
+    int maxSize = 0;
+
+    explicit operator bool() const { return static_cast<bool>(image); }
+#else
     //- GTK is NOT thread-safe! The most we can do from worker threads is retrieve a GIcon and later *try*(!) to convert it on the MAIN THREAD! >:( what a waste
     //- at least g_file_query_info() *always* returns G_IS_THEMED_ICON(gicon) for native file systems => main thread won't block https://gitlab.gnome.org/GNOME/glib/blob/master/gio/glocalfileinfo.c#L1733
     //- what about G_IS_FILE_ICON(gicon), G_IS_LOADABLE_ICON(gicon)? => may block! => do NOT convert on main thread! (no big deal: doesn't seem to occur in practice)
@@ -64,5 +77,6 @@ struct FileIconHolder
     int maxSize = 0;
 
     explicit operator bool() const { return static_cast<bool>(gicon); }
+#endif
 };
 }

@@ -32,9 +32,8 @@ void NameFilter::parseFilterPhrase(const Zstring& filterPhrase, FilterSet& filte
     if constexpr (FILE_NAME_SEPARATOR != Zstr('/' )) replace(filterPhraseNorm, Zstr('/'),  FILE_NAME_SEPARATOR);
     if constexpr (FILE_NAME_SEPARATOR != Zstr('\\')) replace(filterPhraseNorm, Zstr('\\'), FILE_NAME_SEPARATOR);
 
-    static_assert(FILE_NAME_SEPARATOR == '/');
-    const Zstring sepAsterisk = Zstr("/*");
-    const Zstring asteriskSep = Zstr("*/");
+    const Zstring sepAsterisk = Zstring() + FILE_NAME_SEPARATOR + Zstr('*');
+    const Zstring asteriskSep = Zstring(Zstr("*")) + FILE_NAME_SEPARATOR;
 
     auto processTail = [&](const ZstringView phrase)
     {
