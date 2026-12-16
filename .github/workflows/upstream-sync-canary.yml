@@ -1,0 +1,26 @@
+name: Upstream Sync Canary (hkneptune/freefilesync)
+
+on:
+  schedule:
+    - cron: "0 6 * * 1" # Every Monday at 06:00 UTC
+  workflow_dispatch:
+
+jobs:
+  canary:
+    name: Dry-Run Upstream Merge & Triage Packet
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run 0-Token Upstream Sync Dry-Run
+        run: python3 tools/upstream_sync.py --upstream-url https://github.com/hkneptune/freefilesync.git --dry-run
+
+      - name: Upload Triage Packet
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: upstream-triage-packet
+          path: temp/upstream_triage_packet.md
+          if-no-files-found: ignore

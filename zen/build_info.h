@@ -24,6 +24,10 @@ static_assert((BuildArch::program == BuildArch::bit32 ? 32 : 64) == sizeof(void*
 
 
 //harmonize with os_arch enum in update_checks table:
+#if defined(__aarch64__) || defined(_M_ARM64)
+constexpr const char* cpuArchName = "arm64";
+#else
 constexpr const char* cpuArchName = BuildArch::program == BuildArch::bit32 ? "i686": "x86-64";
+#endif
 
 }

@@ -5,6 +5,7 @@
 // *****************************************************************************
 
 #include "ffs_paths.h"
+#include "ext/portable_paths.h"
 #include <zen/file_access.h>
 #include <zen/sys_info.h>
 
@@ -59,6 +60,8 @@ Zstring fff::getResourceDirPath()
 
 Zstring fff::getConfigDirPath()
 {
+    if (ext::isPortableMode())
+        return ext::getPortableConfigDirPath();
     //note: compiler generates magic-statics code => fine, we don't expect accesses during shutdown
     static const Zstring ffsConfigPath = []
     {

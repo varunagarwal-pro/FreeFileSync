@@ -1,0 +1,211 @@
+name: Build Portable Releases (Linux x64 & Windows x64)
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore:
+      - "doc/**"
+      - "**.md"
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - "doc/**"
+      - "**.md"
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Create/Update GitHub Release with portable .zip assets"
+        type: boolean
+        default: false
+
+concurrency:
+  group: portable-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux-x64:
+    name: Linux x64 Portable (.zip)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build & packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            g++-14 build-essential cmake ninja-build patchelf ccache curl \
+            libgtk-3-dev libssl-dev libcurl4-openssl-dev libssh2-1-dev \
+            libidn2-0-dev libselinux1-dev python3-pil
+
+      - name: Cache wxWidgets 3.3.0 (Linux x64)
+        id: cache-wx-linux
+        uses: actions/cache@v4
+        with:
+          path: /opt/wxwidgets-3.3
+          key: wxwidgets-3.3.0-ubuntu24-gcc14
+
+      - name: Build wxWidgets 3.3.0 (on cache miss)
+        if: steps.cache-wx-linux.outputs.cache-hit != 'true'
+        run: |
+          curl -sSL https://github.com/wxWidgets/wxWidgets/releases/download/v3.3.0/wxWidgets-3.3.0.tar.bz2 -o /tmp/wx.tar.bz2
+          mkdir -p /tmp/wx-src && tar -xjf /tmp/wx.tar.bz2 -C /tmp/wx-src --strip-components=1
+          cmake -S /tmp/wx-src -B /tmp/wx-build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_COMPILER=g++-14 \
+            -DCMAKE_INSTALL_PREFIX=/opt/wxwidgets-3.3 \
+            -DwxBUILD_SHARED=ON -DwxUSE_WEBVIEW=OFF
+          cmake --build /tmp/wx-build -j"$(nproc)"
+          sudo cmake --install /tmp/wx-build
+
+      - name: Apply Zone-4 Overlays (Icons & Modern GTK3 CSS)
+        run: |
+          python3 overlays/icons/generate_icons.py
+          cp overlays/css/Gtk3Styles.css FreeFileSync/Build/Resources/Gtk3Styles.css
+
+      - name: Configure & Build (C++26, -O3, LTO, 64-bit)
+        run: |
+          export PATH="/opt/wxwidgets-3.3/bin:$PATH"
+          export PKG_CONFIG_PATH="/opt/wxwidgets-3.3/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+          cmake -S . -B build-linux -G Ninja \
+            -DCMAKE_PREFIX_PATH=/opt/wxwidgets-3.3 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_COMPILER=g++-14 \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build build-linux -j"$(nproc)"
+
+      - name: Assemble Portable Linux x64 Bundle
+        run: |
+          VER=$(grep -oP 'ffsVersion\[\]\s*=\s*"\K[^"]+' FreeFileSync/Source/version/version.h)
+          PKG="FreeFileSync-Portable-v${VER}-linux-x64"
+          mkdir -p "dist/${PKG}/Bin/lib" "dist/${PKG}/Resources" "dist/${PKG}/Data"
+          cp build-linux/FreeFileSync build-linux/RealTimeSync "dist/${PKG}/Bin/"
+          cp -r FreeFileSync/Build/Resources/* "dist/${PKG}/Resources/"
+          touch "dist/${PKG}/portable.flag"
+
+          # Bundle non-glibc shared libraries for true distro-independent portability
+          for bin in "dist/${PKG}/Bin/FreeFileSync" "dist/${PKG}/Bin/RealTimeSync"; do
+            ldd "$bin" | awk '/=> \// {print $3}' | grep -Ev '^/(lib|lib64)/.*(libc\.so|libm\.so|libpthread\.so|libdl\.so|librt\.so|ld-linux)' | while read -r lib; do
+              cp -nL "$lib" "dist/${PKG}/Bin/lib/" || true
+            done
+            patchelf --set-rpath '$ORIGIN/lib' "$bin"
+          done
+
+          cat << 'EOF' > "dist/${PKG}/FreeFileSync-Portable.sh"
+          #!/usr/bin/env bash
+          set -euo pipefail
+          HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+          export FFS_PORTABLE=1
+          exec "${HERE}/Bin/FreeFileSync" "$@"
+          EOF
+          chmod +x "dist/${PKG}/FreeFileSync-Portable.sh"
+
+          (cd dist && sha256sum "${PKG}/Bin/FreeFileSync" "${PKG}/Bin/RealTimeSync" > "${PKG}/SHA256SUMS.txt")
+          (cd dist && zip -r -9 "../${PKG}.zip" "${PKG}")
+          echo "ARTIFACT_NAME=${PKG}.zip" >> "$GITHUB_ENV"
+
+      - name: Run Smoke & Portable Isolation Tests
+        run: python3 tests/smoke_test.py --bundle "${{ env.ARTIFACT_NAME }}" --platform linux
+
+      - name: Upload Linux x64 Portable Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FreeFileSync-Portable-linux-x64
+          path: FreeFileSync-Portable-*-linux-x64.zip
+
+  build-windows-x64:
+    name: Windows x64 Portable (.zip)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-ccache
+            mingw-w64-ucrt-x86_64-wxwidgets3.2-msw
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-curl
+            mingw-w64-ucrt-x86_64-libssh2
+            mingw-w64-ucrt-x86_64-libidn2
+            mingw-w64-ucrt-x86_64-python-pillow
+            zip
+
+      - name: Apply Zone-4 Overlays (Icons & CSS)
+        run: |
+          python3 overlays/icons/generate_icons.py
+          cp overlays/css/Gtk3Styles.css FreeFileSync/Build/Resources/Gtk3Styles.css
+
+      - name: Configure & Build (UCRT64 C++26, -O3, LTO, 64-bit)
+        run: |
+          cmake -S . -B build-win64 -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build build-win64 -j"$(nproc)"
+
+      - name: Assemble Portable Windows x64 Bundle
+        run: |
+          VER=$(grep -oP 'ffsVersion\[\]\s*=\s*"\K[^"]+' FreeFileSync/Source/version/version.h)
+          PKG="FreeFileSync-Portable-v${VER}-windows-x64"
+          mkdir -p "dist/${PKG}/Bin" "dist/${PKG}/Resources" "dist/${PKG}/Data"
+          cp build-win64/FreeFileSync.exe build-win64/RealTimeSync.exe "dist/${PKG}/Bin/"
+          cp -r FreeFileSync/Build/Resources/* "dist/${PKG}/Resources/"
+          touch "dist/${PKG}/portable.flag"
+
+          # Bundle required UCRT64 runtime DLLs alongside executables
+          for exe in "dist/${PKG}/Bin/FreeFileSync.exe" "dist/${PKG}/Bin/RealTimeSync.exe"; do
+            ldd "$exe" | awk '/\/ucrt64\/bin\// {print $3}' | while read -r dll; do
+              cp -n "$dll" "dist/${PKG}/Bin/" || true
+            done
+          done
+
+          (cd dist && sha256sum "${PKG}/Bin/FreeFileSync.exe" "${PKG}/Bin/RealTimeSync.exe" > "${PKG}/SHA256SUMS.txt")
+          (cd dist && zip -r -9 "../${PKG}.zip" "${PKG}")
+          echo "ARTIFACT_NAME=${PKG}.zip" >> "$GITHUB_ENV"
+
+      - name: Run Smoke & Portable Isolation Tests
+        run: python3 tests/smoke_test.py --bundle "${{ env.ARTIFACT_NAME }}" --platform windows
+
+      - name: Upload Windows x64 Portable Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FreeFileSync-Portable-windows-x64
+          path: FreeFileSync-Portable-*-windows-x64.zip
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-linux-x64, build-windows-x64]
+    if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.publish_release == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate Combined SHA256SUMS.txt
+        run: (cd release-assets && sha256sum *.zip > SHA256SUMS.txt)
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v14.13.0-{0}', github.run_number) }}
+          name: "FreeFileSync Portable ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'Build' }}"
+          generate_release_notes: true
+          files: |
+            release-assets/*.zip
+            release-assets/SHA256SUMS.txt

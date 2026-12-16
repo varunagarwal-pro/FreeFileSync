@@ -1,0 +1,83 @@
+/* Enterprise Fluent-Inspired GTK3 Theme Overlay (Light & Dark Theme-Aware)
+   Zero-conflict Zone-4 overlay copied to Resources/Gtk3Styles.css at build time.
+   Compatible with GTK 3.22+ and Adwaita / Adwaita-dark / Breeze / Yaru. */
+
+* {
+    -GtkScrolledWindow-scrollbar-spacing: 0;
+}
+
+window, dialog {
+    background-color: @theme_bg_color;
+    color: @theme_fg_color;
+}
+
+button {
+    padding: 6px 12px;
+    min-width: 0;
+    min-height: 26px;
+    border-radius: 6px;
+    border-width: 1px;
+    transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+button:hover {
+    border-color: @theme_selected_bg_color;
+}
+
+button:focus-visible {
+    outline: 2px solid @theme_selected_bg_color;
+    outline-offset: 1px;
+}
+
+entry {
+    padding: 5px 8px;
+    min-height: 26px;
+    border-radius: 6px;
+}
+
+combobox entry, spinbutton entry {
+    padding: 2px 8px;
+    border-radius: 6px;
+}
+
+notebook > header {
+    border-bottom: 1px solid alpha(@theme_fg_color, 0.12);
+}
+
+notebook > header > tabs > tab {
+    padding: 6px 14px;
+    border-radius: 6px 6px 0 0;
+}
+
+notebook > header > tabs > tab:checked {
+    border-bottom: 2px solid @theme_selected_bg_color;
+    font-weight: 600;
+}
+
+scrollbar slider {
+    min-width: 8px;
+    min-height: 8px;
+    border-radius: 999px;
+    background-color: alpha(@theme_fg_color, 0.25);
+    margin: 2px;
+}
+
+scrollbar slider:hover {
+    background-color: alpha(@theme_fg_color, 0.45);
+}
+
+progressbar trough {
+    min-height: 8px;
+    border-radius: 999px;
+    background-color: alpha(@theme_fg_color, 0.10);
+}
+
+progressbar progress {
+    min-height: 8px;
+    border-radius: 999px;
+    background-color: @theme_selected_bg_color;
+}
+
+separator {
+    background-color: alpha(@theme_fg_color, 0.10);
+}

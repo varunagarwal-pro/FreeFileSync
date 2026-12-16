@@ -1,0 +1,19 @@
+name: Upstream Hygiene Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  hygiene:
+    name: Verify 4-Zone Boundaries & Patch Replay
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run Upstream Hygiene Check
+        run: python3 tools/check_upstream_hygiene.py
