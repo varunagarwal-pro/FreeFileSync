@@ -1,5 +1,5 @@
 diff --git a/FreeFileSync/Source/RealTimeSync/application.cpp b/FreeFileSync/Source/RealTimeSync/application.cpp
-index 790a39c..1d2d000 100644
+index cc129a9..199c44d 100644
 --- a/FreeFileSync/Source/RealTimeSync/application.cpp
 +++ b/FreeFileSync/Source/RealTimeSync/application.cpp
 @@ -20,7 +20,11 @@
@@ -32,6 +32,160 @@ index 790a39c..1d2d000 100644
  
      try { colorThemeInit(*this, globalCfg.appColorTheme); } //throw FileError
      catch (const FileError& e) { logExtraError(e.toString()); } //not critical in this context
+diff --git a/FreeFileSync/Source/RealTimeSync/folder_selector2.cpp b/FreeFileSync/Source/RealTimeSync/folder_selector2.cpp
+index 0a0e46a..70f9529 100644
+--- a/FreeFileSync/Source/RealTimeSync/folder_selector2.cpp
++++ b/FreeFileSync/Source/RealTimeSync/folder_selector2.cpp
+@@ -11,7 +11,9 @@
+ #include <wx/dirdlg.h>
+ #include <wx+/popup_dlg.h>
+ #include <zen/resolve_path.h>
++#ifndef _WIN32
+     #include <gtk/gtk.h>
++#endif
+ 
+ using namespace zen;
+ using namespace rts;
+@@ -60,8 +62,10 @@ FolderSelector2::FolderSelector2(wxWindow*     parent,
+     staticText_(staticText)
+ {
+     //file drag and drop directly into the text control unhelpfully inserts in format "file://..<cr><nl>"; see folder_history_box.cpp
++#ifndef _WIN32
+     if (GtkWidget* widget = folderPathCtrl.GetConnectWidget())
+         ::gtk_drag_dest_unset(widget);
++#endif
+ 
+     setupFileDrop(dropWindow_);
+     dropWindow_.Bind(EVENT_DROP_FILE, &FolderSelector2::onFilesDropped, this);
+diff --git a/FreeFileSync/Source/RealTimeSync/main_dlg.cpp b/FreeFileSync/Source/RealTimeSync/main_dlg.cpp
+index 5772bb8..1489245 100644
+--- a/FreeFileSync/Source/RealTimeSync/main_dlg.cpp
++++ b/FreeFileSync/Source/RealTimeSync/main_dlg.cpp
+@@ -22,7 +22,9 @@
+ #include "../ffs_paths.h"
+ #include "../version/version.h"
+ 
++#ifndef _WIN32
+     #include <gtk/gtk.h>
++#endif
+ 
+ using namespace zen;
+ using namespace rts;
+diff --git a/FreeFileSync/Source/afs/ftp.cpp b/FreeFileSync/Source/afs/ftp.cpp
+index e4ff193..d2a375b 100644
+--- a/FreeFileSync/Source/afs/ftp.cpp
++++ b/FreeFileSync/Source/afs/ftp.cpp
+@@ -101,6 +101,14 @@ Zstring ansiToUtfEncoding(const std::string_view str) //throw SysError
+ {
+     if (str.empty()) return {};
+ 
++#ifdef _WIN32
++    const int wLen = ::MultiByteToWideChar(28591 /*ISO-8859-1*/, 0, str.data(), static_cast<int>(str.size()), nullptr, 0);
++    if (wLen <= 0)
++        THROW_LAST_SYS_ERROR("MultiByteToWideChar(LATIN1)");
++    std::wstring wide(static_cast<size_t>(wLen), L'\0');
++    ::MultiByteToWideChar(28591, 0, str.data(), static_cast<int>(str.size()), wide.data(), wLen);
++    return utfTo<Zstring>(wide);
++#else
+     gsize bytesWritten = 0; //not including the terminating null
+ 
+     GError* error = nullptr;
+@@ -119,6 +127,7 @@ Zstring ansiToUtfEncoding(const std::string_view str) //throw SysError
+     ZEN_ON_SCOPE_EXIT(::g_free(utfStr));
+ 
+     return {utfStr, bytesWritten};
++#endif
+ 
+ 
+ }
+@@ -130,6 +139,16 @@ std::string utfToAnsiEncoding(const Zstring& str) //throw SysError
+ 
+     const Zstring& strNorm = getUnicodeNormalForm(str); //convert to pre-composed *before* attempting conversion
+ 
++#ifdef _WIN32
++    const std::wstring wide = utfTo<std::wstring>(strNorm);
++    BOOL usedDefault = FALSE;
++    const int aLen = ::WideCharToMultiByte(28591 /*ISO-8859-1*/, 0, wide.data(), static_cast<int>(wide.size()), nullptr, 0, nullptr, &usedDefault);
++    if (aLen <= 0 || usedDefault)
++        throw SysError(formatSystemError("WideCharToMultiByte(LATIN1)", L"", L"String cannot be encoded in LATIN1."));
++    std::string ansi(static_cast<size_t>(aLen), '\0');
++    ::WideCharToMultiByte(28591, 0, wide.data(), static_cast<int>(wide.size()), ansi.data(), aLen, nullptr, nullptr);
++    return ansi;
++#else
+     gsize bytesWritten = 0; //not including the terminating null
+ 
+     GError* error = nullptr;
+@@ -148,6 +167,7 @@ std::string utfToAnsiEncoding(const Zstring& str) //throw SysError
+     ZEN_ON_SCOPE_EXIT(::g_free(ansiStr));
+ 
+     return {ansiStr, bytesWritten};
++#endif
+ 
+ }
+ 
+diff --git a/FreeFileSync/Source/afs/gdrive.cpp b/FreeFileSync/Source/afs/gdrive.cpp
+index 1c257cc..4ec0a25 100644
+--- a/FreeFileSync/Source/afs/gdrive.cpp
++++ b/FreeFileSync/Source/afs/gdrive.cpp
+@@ -22,7 +22,12 @@
+ #include <zen/zlib_wrap.h>
+ #include "abstract_impl.h"
+ #include "init_curl_libssh2.h"
++#ifdef _WIN32
++    #include <winsock2.h>
++    using pollfd = WSAPOLLFD;
++#else
+     #include <poll.h>
++#endif
+ 
+ using namespace zen;
+ using namespace fff;
+@@ -484,8 +489,12 @@ GdriveAccessInfo gdriveAuthorizeAccess(const std::string& gdriveLoginHint, const
+     const auto getBoundSocket = [](const auto& /*::addrinfo*/ ai)
+     {
+         SocketType testSocket = ::socket(ai.ai_family,    //int socket_family
++#ifdef _WIN32
++                                         ai.ai_socktype,  //int socket_type
++#else
+                                          SOCK_CLOEXEC |
+                                          ai.ai_socktype,  //int socket_type
++#endif
+                                          ai.ai_protocol); //int protocol
+         if (testSocket == invalidSocket)
+             THROW_LAST_SYS_ERROR_WSA("socket");
+@@ -581,8 +590,13 @@ GdriveAccessInfo gdriveAuthorizeAccess(const std::string& gdriveLoginHint, const
+             const int waitTimeMs = 100;
+             pollfd fds[] = {{socket, POLLIN}};
+ 
++#ifdef _WIN32
++            const char* functionName = "WSAPoll";
++            const int rv = ::WSAPoll(fds, static_cast<ULONG>(std::size(fds)), waitTimeMs);
++#else
+             const char* functionName = "poll";
+             const int rv = ::poll(fds, std::size(fds), waitTimeMs); //int timeout
++#endif
+             if (rv < 0)
+                 THROW_LAST_SYS_ERROR_WSA(functionName);
+             else if (rv != 0)
+@@ -590,10 +604,14 @@ GdriveAccessInfo gdriveAuthorizeAccess(const std::string& gdriveLoginHint, const
+             //else: time-out!
+         }
+         //potential race! if the connection is gone right after ::select() and before ::accept(), latter will hang
+-        const int clientSocket = ::accept4(socket,        //int sockfd
+-                                           nullptr,       //sockaddr* addr
+-                                           nullptr,       //socklen_t* addrlen
+-                                           SOCK_CLOEXEC); //int flags
++#ifdef _WIN32
++        const SocketType clientSocket = ::accept(socket, nullptr, nullptr);
++#else
++        const SocketType clientSocket = ::accept4(socket,        //int sockfd
++                                                  nullptr,       //sockaddr* addr
++                                                  nullptr,       //socklen_t* addrlen
++                                                  SOCK_CLOEXEC); //int flags
++#endif
+         if (clientSocket == invalidSocket)
+             THROW_LAST_SYS_ERROR_WSA("accept");
+ 
 diff --git a/FreeFileSync/Source/afs/native.cpp b/FreeFileSync/Source/afs/native.cpp
 index e26548e..5290d18 100644
 --- a/FreeFileSync/Source/afs/native.cpp
@@ -178,8 +332,45 @@ index e26548e..5290d18 100644
      }
      catch (const SysError& e)
      {
+diff --git a/FreeFileSync/Source/afs/sftp.cpp b/FreeFileSync/Source/afs/sftp.cpp
+index 99326fd..3a7ce5b 100644
+--- a/FreeFileSync/Source/afs/sftp.cpp
++++ b/FreeFileSync/Source/afs/sftp.cpp
+@@ -17,7 +17,12 @@
+ #include "init_curl_libssh2.h"
+ #include "ftp_common.h"
+ #include "abstract_impl.h"
++#ifdef _WIN32
++    #include <winsock2.h>
++    using pollfd = WSAPOLLFD;
++#else
+     #include <poll.h>
++#endif
+ 
+ using namespace zen;
+ using namespace fff;
+@@ -599,12 +604,19 @@ public:
+ 
+             //is poll() on macOS broken? https://daniel.haxx.se/blog/2016/10/11/poll-on-mac-10-12-is-broken/
+             //      it seems Daniel only takes issue with "empty" input handling!? => not an issue for us
++#ifdef _WIN32
++            const char* functionName = "WSAPoll";
++            const int rv = ::WSAPoll(fds.data(), static_cast<ULONG>(fds.size()), static_cast<INT>(waitTimeMs));
++            if (rv < 0)
++                throw SysError(formatSystemError(functionName, static_cast<ErrorCode>(::WSAGetLastError())));
++#else
+             const char* functionName = "poll";
+             const int rv = ::poll(fds.data(),  //struct pollfd* fds
+                                   fds.size(),  //nfds_t nfds
+                                   waitTimeMs); //int timeout [ms]
+             if (rv < 0) //consider SSH sessions corrupted! => isHealthy() will see pending commands
+                 throw SysError(formatSystemError(functionName, getLastError()));
++#endif
+ 
+             if (rv == 0) //time-out! => let next tryNonBlocking() call fail with detailed error!
+                 return;
 diff --git a/FreeFileSync/Source/application.cpp b/FreeFileSync/Source/application.cpp
-index 5198468..0a29ad7 100644
+index a1c815f..b50e2b0 100644
 --- a/FreeFileSync/Source/application.cpp
 +++ b/FreeFileSync/Source/application.cpp
 @@ -28,7 +28,12 @@
@@ -215,6 +406,178 @@ index 5198468..0a29ad7 100644
  
      //Windows User Experience Interaction Guidelines: tool tips should have 5s timeout, info tips no timeout => compromise:
      wxToolTip::Enable(true); //wxWidgets screw-up: wxToolTip::SetAutoPop is no-op if global tooltip window is not yet constructed: wxToolTip::Enable creates it
+diff --git a/FreeFileSync/Source/base/dir_lock.cpp b/FreeFileSync/Source/base/dir_lock.cpp
+index 7748f9f..1942364 100644
+--- a/FreeFileSync/Source/base/dir_lock.cpp
++++ b/FreeFileSync/Source/base/dir_lock.cpp
+@@ -16,10 +16,14 @@
+ #include <zen/file_io.h>
+ #include <zen/sys_info.h>
+ 
++#ifdef _WIN32
++    #include <iostream>
++#else
+     #include <iostream> //std::cerr
+     #include <fcntl.h>  //open()
+     #include <unistd.h> //close()
+     #include <signal.h> //kill()
++#endif
+ 
+ using namespace zen;
+ using namespace fff;
+@@ -89,6 +93,17 @@ private:
+     {
+         try
+         {
++#ifdef _WIN32
++            const std::wstring wPath = utfTo<std::wstring>(lockFilePath_);
++            HANDLE hLock = ::CreateFileW(wPath.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                                         nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
++            if (hLock == INVALID_HANDLE_VALUE)
++                THROW_LAST_SYS_ERROR("CreateFileW");
++            ZEN_ON_SCOPE_EXIT(::CloseHandle(hLock));
++            DWORD written = 0;
++            if (!::WriteFile(hLock, " ", 1, &written, nullptr) || written != 1)
++                THROW_LAST_SYS_ERROR("WriteFile");
++#else
+ #if 1
+             const int fdLockFile = ::open(lockFilePath_.c_str(), O_WRONLY | O_APPEND | O_CLOEXEC);
+             if (fdLockFile == -1)
+@@ -113,6 +128,7 @@ private:
+                 THROW_LAST_SYS_ERROR("write");
+             }
+             ASSERT_SYSERROR(bytesWritten == 1); //better safe than sorry
++#endif
+         }
+         catch (const SysError& e)
+         {
+@@ -124,6 +140,25 @@ private:
+ };
+ 
+ 
++#ifdef _WIN32
++    using ProcessId = DWORD;
++    using SessionId = DWORD;
++
++std::optional<SessionId> getSessionId(ProcessId processId) //throw FileError
++{
++    HANDLE hProc = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, processId);
++    if (!hProc)
++        return {};
++    ZEN_ON_SCOPE_EXIT(::CloseHandle(hProc));
++    DWORD exitCode = 0;
++    if (!::GetExitCodeProcess(hProc, &exitCode) || exitCode != STILL_ACTIVE)
++        return {};
++    DWORD sid = 0;
++    if (!::ProcessIdToSessionId(processId, &sid))
++        return {};
++    return sid;
++}
++#else
+     using ProcessId = pid_t;
+     using SessionId = pid_t;
+ 
+@@ -139,6 +174,7 @@ std::optional<SessionId> getSessionId(ProcessId processId) //throw FileError
+ 
+     return procSid;
+ }
++#endif
+ 
+ 
+ struct LockInformation //throw FileError
+@@ -163,6 +199,10 @@ LockInformation getLockInfoFromCurrentProcess() //throw FileError
+         .userId = utfTo<std::string>(getLoginUser()), //throw FileError
+     };
+ 
++#ifdef _WIN32
++    lockInfo.computerName = "Windows " + utfTo<std::string>(getHostName());
++    lockInfo.processId = ::GetCurrentProcessId();
++#else
+     const std::string osName = "Linux";
+ 
+     //wxGetFullHostName()? kills performance and can hang for some users, so don't touch!
+@@ -176,6 +216,7 @@ LockInformation getLockInfoFromCurrentProcess() //throw FileError
+     lockInfo.computerName += buf.data(); //can be "(none)"!
+ 
+     lockInfo.processId = ::getpid(); //never fails
++#endif
+ 
+     std::optional<SessionId> sessionIdTmp = getSessionId(lockInfo.processId); //throw FileError
+     if (!sessionIdTmp)
+@@ -296,6 +337,21 @@ ProcessStatus getProcessStatus(const LockInformation& lockInfo) //throw FileErro
+ DEFINE_NEW_FILE_ERROR(ErrorFileNotExisting)
+ uint64_t getLockFileSize(const Zstring& filePath) //throw FileError, ErrorFileNotExisting
+ {
++#ifdef _WIN32
++    const std::wstring wPath = utfTo<std::wstring>(filePath);
++    WIN32_FILE_ATTRIBUTE_DATA fad{};
++    if (::GetFileAttributesExW(wPath.c_str(), GetFileExInfoStandard, &fad))
++    {
++        ULARGE_INTEGER sz;
++        sz.LowPart  = fad.nFileSizeLow;
++        sz.HighPart = fad.nFileSizeHigh;
++        return sz.QuadPart;
++    }
++    const DWORD ec = ::GetLastError();
++    if (ec == ERROR_FILE_NOT_FOUND || ec == ERROR_PATH_NOT_FOUND)
++        throw ErrorFileNotExisting(replaceCpy(_("Cannot read file attributes of %x."), L"%x", fmtPath(filePath)), formatSystemError("GetFileAttributesExW", ec));
++    throw FileError(replaceCpy(_("Cannot read file attributes of %x."), L"%x", fmtPath(filePath)), formatSystemError("GetFileAttributesExW", ec));
++#else
+     struct stat fileInfo = {};
+     if (::stat(filePath.c_str(), &fileInfo) == 0)
+         return fileInfo.st_size;
+@@ -303,6 +359,7 @@ uint64_t getLockFileSize(const Zstring& filePath) //throw FileError, ErrorFileNo
+     if (errno == ENOENT)
+         throw ErrorFileNotExisting(replaceCpy(_("Cannot read file attributes of %x."), L"%x", fmtPath(filePath)), formatSystemError("stat", errno));
+     THROW_LAST_FILE_ERROR(replaceCpy(_("Cannot read file attributes of %x."), L"%x", fmtPath(filePath)), "stat");
++#endif
+ }
+ 
+ 
+@@ -417,6 +474,19 @@ void releaseLock(const Zstring& lockFilePath) { removeFilePlain(lockFilePath); }
+ 
+ bool tryLock(const Zstring& lockFilePath) //throw FileError
+ {
++#ifdef _WIN32
++    const std::wstring wPath = utfTo<std::wstring>(lockFilePath);
++    HANDLE hFile = ::CreateFileW(wPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                                 nullptr, CREATE_NEW, FILE_ATTRIBUTE_HIDDEN, nullptr);
++    if (hFile == INVALID_HANDLE_VALUE)
++    {
++        const DWORD ec = ::GetLastError();
++        if (ec == ERROR_FILE_EXISTS || ec == ERROR_ALREADY_EXISTS)
++            return false;
++        throw FileError(replaceCpy(_("Cannot write file %x."), L"%x", fmtPath(lockFilePath)), formatSystemError("CreateFileW", ec));
++    }
++    FileOutputPlain fileOut(hFile, lockFilePath);
++#else
+     //important: we want the lock file to have exactly the permissions specified
+     //=> yes, disabling umask() is messy (per-process!), but fchmod() may not be supported: https://freefilesync.org/forum/viewtopic.php?t=8096
+     const mode_t oldMask = ::umask(0); //always succeeds
+@@ -436,6 +506,7 @@ bool tryLock(const Zstring& lockFilePath) //throw FileError
+         THROW_LAST_FILE_ERROR(replaceCpy(_("Cannot write file %x."), L"%x", fmtPath(lockFilePath)), "open");
+     }
+     FileOutputPlain fileOut(hFile, lockFilePath); //pass handle ownership
++#endif
+ 
+     //write housekeeping info: user, process info, lock GUID
+     const std::string byteStream = serialize(getLockInfoFromCurrentProcess()); //throw FileError
+diff --git a/FreeFileSync/Source/base/path_filter.cpp b/FreeFileSync/Source/base/path_filter.cpp
+index cb00b34..ccf86ea 100644
+--- a/FreeFileSync/Source/base/path_filter.cpp
++++ b/FreeFileSync/Source/base/path_filter.cpp
+@@ -32,9 +32,8 @@ void NameFilter::parseFilterPhrase(const Zstring& filterPhrase, FilterSet& filte
+     if constexpr (FILE_NAME_SEPARATOR != Zstr('/' )) replace(filterPhraseNorm, Zstr('/'),  FILE_NAME_SEPARATOR);
+     if constexpr (FILE_NAME_SEPARATOR != Zstr('\\')) replace(filterPhraseNorm, Zstr('\\'), FILE_NAME_SEPARATOR);
+ 
+-    static_assert(FILE_NAME_SEPARATOR == '/');
+-    const Zstring sepAsterisk = Zstr("/*");
+-    const Zstring asteriskSep = Zstr("*/");
++    const Zstring sepAsterisk = Zstring() + FILE_NAME_SEPARATOR + Zstr('*');
++    const Zstring asteriskSep = Zstring(Zstr("*")) + FILE_NAME_SEPARATOR;
+ 
+     auto processTail = [&](const ZstringView phrase)
+     {
 diff --git a/FreeFileSync/Source/base/synchronization.cpp b/FreeFileSync/Source/base/synchronization.cpp
 index f3a38dd..f93efa3 100644
 --- a/FreeFileSync/Source/base/synchronization.cpp
@@ -256,6 +619,437 @@ index f3a38dd..f93efa3 100644
  }
  
  
+diff --git a/FreeFileSync/Source/ui/folder_history_box.cpp b/FreeFileSync/Source/ui/folder_history_box.cpp
+index d5cb410..10289cb 100644
+--- a/FreeFileSync/Source/ui/folder_history_box.cpp
++++ b/FreeFileSync/Source/ui/folder_history_box.cpp
+@@ -6,7 +6,9 @@
+ 
+ #include "folder_history_box.h"
+ #include <wx+/dc.h>
++#ifndef _WIN32
+     #include <gtk/gtk.h>
++#endif
+ #include "../afs/concrete.h"
+ 
+ using namespace zen;
+@@ -44,8 +46,10 @@ FolderHistoryBox::FolderHistoryBox(wxWindow* parent,
+     //2. even if we handle "drag-data-received" for "text/uri-list" this doesn't consider logic in dirname.cpp
+     //=> disable all drop events on the text control (disables text drop, too, but not a big loss)
+     //=> all drops are nicely propagated as regular file drop events like they should have been in the first place!
++#ifndef _WIN32
+     if (GtkWidget* widget = GetConnectWidget())
+         ::gtk_drag_dest_unset(widget);
++#endif
+ }
+ 
+ 
+diff --git a/FreeFileSync/Source/ui/version_check.cpp b/FreeFileSync/Source/ui/version_check.cpp
+index e697541..c8b44d8 100644
+--- a/FreeFileSync/Source/ui/version_check.cpp
++++ b/FreeFileSync/Source/ui/version_check.cpp
+@@ -20,7 +20,9 @@
+     #include <zen/symlink_target.h>
+     #include <zen/build_info.h>
+     #include <wx/uilocale.h>
++#ifndef _WIN32
+     #include <gtk/gtk.h>
++#endif
+ 
+ 
+ using namespace zen;
+diff --git a/wx+/image_holder.h b/wx+/image_holder.h
+index a8efc29..392ae84 100644
+--- a/wx+/image_holder.h
++++ b/wx+/image_holder.h
+@@ -6,7 +6,9 @@
+ #pragma once
+ 
+ #include <memory>
++#ifndef _WIN32
+     #include <gio/gio.h>
++#endif
+ //used by fs/abstract.h => check carefully before adding dependencies!
+ //DO NOT add any wx/wx+ includes!
+ 
+@@ -49,6 +51,17 @@ private:
+ 
+ struct FileIconHolder
+ {
++#ifdef _WIN32
++    FileIconHolder() = default;
++    FileIconHolder(ImageHolder&& ih, int maxSz) :
++        image(std::move(ih)),
++        maxSize(maxSz) {}
++
++    ImageHolder image;
++    int maxSize = 0;
++
++    explicit operator bool() const { return static_cast<bool>(image); }
++#else
+     //- GTK is NOT thread-safe! The most we can do from worker threads is retrieve a GIcon and later *try*(!) to convert it on the MAIN THREAD! >:( what a waste
+     //- at least g_file_query_info() *always* returns G_IS_THEMED_ICON(gicon) for native file systems => main thread won't block https://gitlab.gnome.org/GNOME/glib/blob/master/gio/glocalfileinfo.c#L1733
+     //- what about G_IS_FILE_ICON(gicon), G_IS_LOADABLE_ICON(gicon)? => may block! => do NOT convert on main thread! (no big deal: doesn't seem to occur in practice)
+@@ -64,5 +77,6 @@ struct FileIconHolder
+     int maxSize = 0;
+ 
+     explicit operator bool() const { return static_cast<bool>(gicon); }
++#endif
+ };
+ }
+diff --git a/wx+/window_tools.h b/wx+/window_tools.h
+index a63eb99..e82ae8c 100644
+--- a/wx+/window_tools.h
++++ b/wx+/window_tools.h
+@@ -14,7 +14,9 @@
+ #include <wx/settings.h>
+ #include "color_tools.h"
+ #include "dc.h"
++#ifndef _WIN32
+     #include <gtk/gtk.h>
++#endif
+ 
+ namespace zen
+ {
+@@ -93,9 +95,11 @@ void fixSpinCtrl(wxSpinCtrl& spinCtrl)
+ 
+ 
+     //-----------------------------------------------------------------------
++#ifndef _WIN32
+     //there's no way to set width using GTK's CSS! =>
+     spinCtrl.InvalidateBestSize();
+     ::gtk_entry_set_width_chars(GTK_ENTRY(spinCtrl.m_widget), 3);
++#endif
+ 
+ #if 0 //apparently not needed!?
+     if (::gtk_check_version(3, 12, 0) == NULL)
+diff --git a/zen/build_info.h b/zen/build_info.h
+index bc69fdd..0d064dc 100644
+--- a/zen/build_info.h
++++ b/zen/build_info.h
+@@ -13,7 +13,7 @@ enum class BuildArch
+     bit32,
+     bit64,
+ 
+-#ifdef __LP64__
++#if defined(__LP64__) || defined(_WIN64)
+     program = bit64
+ #else
+     program = bit32
+diff --git a/zen/file_access.h b/zen/file_access.h
+index 61cff4c..326cc8e 100644
+--- a/zen/file_access.h
++++ b/zen/file_access.h
+@@ -8,6 +8,7 @@
+ #include "file_path.h" //we'll need this later anyway!
+ #include "file_error.h"
+ #include "serialize.h" //IoCallback
++    #include <ctime>
+     #include <sys/stat.h>
+ 
+ namespace zen
+@@ -18,7 +19,11 @@ namespace zen
+ const int FAT_FILE_TIME_PRECISION_SEC = 2; //https://devblogs.microsoft.com/oldnewthing/?p=83
+ //https://web.archive.org/web/20141127143832/http://support.microsoft.com/kb/127830
+ 
++#ifdef _WIN32
++using FileIndex = uint64_t;
++#else
+ using FileIndex = ino_t;
++#endif
+ using FileTimeNative = timespec;
+ 
+ inline time_t nativeFileTimeToTimeT(const timespec& ft) { return ft.tv_sec; } //follow File Explorer: always round down!
+diff --git a/zen/file_io.h b/zen/file_io.h
+index 84a8562..bf7228e 100644
+--- a/zen/file_io.h
++++ b/zen/file_io.h
+@@ -12,7 +12,18 @@
+ 
+ namespace zen
+ {
++#ifdef _WIN32
++    const char LINE_BREAK[] = "\r\n";
++    struct FileStatWin32
++    {
++        int64_t  st_size    = 0;
++        uint64_t st_ino     = 0;
++        timespec st_mtim    = {};
++        int64_t  st_blksize = 0;
++    };
++#else
+     const char LINE_BREAK[] = "\n"; //since OS X Apple uses newline, too
++#endif
+ 
+ /*  OS-buffered file I/O:
+     - sequential read/write accesses
+@@ -22,8 +33,15 @@ namespace zen
+ class FileBase
+ {
+ public:
++#ifdef _WIN32
++    using FileHandle = void*;
++    static inline const FileHandle invalidFileHandle = reinterpret_cast<void*>(static_cast<intptr_t>(-1));
++    using StatType = FileStatWin32;
++#else
+     using FileHandle = int;
+     static const int invalidFileHandle = -1;
++    using StatType = struct stat;
++#endif
+ 
+     FileHandle getHandle() { return hFile_; }
+ 
+@@ -35,13 +53,13 @@ public:
+ 
+     void close(); //throw FileError -> good place to catch errors when closing stream, otherwise called in ~FileBase()!
+ 
+-    const struct stat& getStatBuffered(); //throw FileError
++    const StatType& getStatBuffered(); //throw FileError
+ 
+ protected:
+     FileBase(FileHandle handle, const Zstring& filePath) : hFile_(handle), filePath_(filePath) {}
+     ~FileBase();
+ 
+-    void setStatBuffered(const struct stat& fileInfo) { statBuf_ = fileInfo; }
++    void setStatBuffered(const StatType& fileInfo) { statBuf_ = fileInfo; }
+ 
+ private:
+     FileBase           (const FileBase&) = delete;
+@@ -50,7 +68,7 @@ private:
+     FileHandle hFile_ = invalidFileHandle;
+     const Zstring filePath_;
+     size_t blockSizeBuf_ = 0;
+-    std::optional<struct stat> statBuf_;
++    std::optional<StatType> statBuf_;
+ };
+ 
+ //-----------------------------------------------------------------------------------------------
+@@ -65,7 +83,7 @@ public:
+     size_t tryRead(void* buffer, size_t bytesToRead); //throw FileError, ErrorFileLocked
+ 
+ private:
+-    FileInputPlain(const std::pair<FileBase::FileHandle, struct stat>& fileDetails, const Zstring& filePath);
++    FileInputPlain(const std::pair<FileBase::FileHandle, FileBase::StatType>& fileDetails, const Zstring& filePath);
+ };
+ 
+ 
+diff --git a/zen/file_path.h b/zen/file_path.h
+index b68cde0..7f99a63 100644
+--- a/zen/file_path.h
++++ b/zen/file_path.h
+@@ -9,7 +9,11 @@
+ 
+ namespace zen
+ {
++#ifdef _WIN32
++    const Zchar FILE_NAME_SEPARATOR = '\\';
++#else
+     const Zchar FILE_NAME_SEPARATOR = '/';
++#endif
+ 
+ /* forbidden characters in file names:
+    Windows: <>:"/\|?*   https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file#naming-conventions
+diff --git a/zen/format_unit.cpp b/zen/format_unit.cpp
+index 0ba5752..f7a6899 100644
+--- a/zen/format_unit.cpp
++++ b/zen/format_unit.cpp
+@@ -12,10 +12,20 @@
+ #include "globals.h"
+ #include "utf.h"
+ 
++#ifdef _WIN32
++    #ifndef WIN32_LEAN_AND_MEAN
++        #define WIN32_LEAN_AND_MEAN
++    #endif
++    #ifndef NOMINMAX
++        #define NOMINMAX
++    #endif
++    #include <windows.h>
++#else
+     #include <iostream>
+     #include <langinfo.h>
+     #include <clocale> //thousands separator
+     #include "utf.h"   //
++#endif
+ 
+ using namespace zen;
+ 
+@@ -168,9 +178,51 @@ std::wstring zen::formatProgressPercent(double fraction, int decPlaces)
+ 
+ std::wstring zen::formatNumber(int64_t n)
+ {
++#ifdef _WIN32
++    const std::wstring rawNum = numberTo<std::wstring>(n);
++
++    wchar_t decSep[16]  = L".";
++    wchar_t thouSep[16] = L",";
++    wchar_t grpBuf[32]  = L"3;0";
++    DWORD negOrder = 1;
++    ::GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_SDECIMAL,  decSep,  static_cast<int>(std::size(decSep)));
++    ::GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_STHOUSAND, thouSep, static_cast<int>(std::size(thouSep)));
++    ::GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_SGROUPING, grpBuf,  static_cast<int>(std::size(grpBuf)));
++    ::GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_INEGNUMBER | LOCALE_RETURN_NUMBER,
++                      reinterpret_cast<LPWSTR>(&negOrder), sizeof(negOrder) / sizeof(wchar_t));
++
++    UINT grouping = 0;
++    for (const wchar_t* p = grpBuf; *p; ++p)
++        if (*p >= L'1' && *p <= L'9')
++            grouping = grouping * 10 + static_cast<UINT>(*p - L'0');
++    if (grouping == 0 && grpBuf[0] == L'3')
++        grouping = 3;
++
++    NUMBERFMTW fmt{};
++    fmt.NumDigits     = 0;
++    fmt.LeadingZero   = 1;
++    fmt.Grouping      = grouping;
++    fmt.lpDecimalSep  = decSep;
++    fmt.lpThousandSep = thouSep;
++    fmt.NegativeOrder = negOrder;
++
++    const int needed = ::GetNumberFormatEx(LOCALE_NAME_USER_DEFAULT, 0, rawNum.c_str(), &fmt, nullptr, 0);
++    if (needed > 0)
++    {
++        std::wstring out(static_cast<size_t>(needed), L'\0');
++        const int written = ::GetNumberFormatEx(LOCALE_NAME_USER_DEFAULT, 0, rawNum.c_str(), &fmt, out.data(), needed);
++        if (written > 0)
++        {
++            out.resize(static_cast<size_t>(written - 1));
++            return out;
++        }
++    }
++    return rawNum;
++#else
+     //::setlocale (LC_ALL, ""); -> see localization.cpp::wxWidgetsLocale
+     static_assert(sizeof(long long int) == sizeof(n));
+     return printNumber<std::wstring>(L"%'lld", n); //considers grouping (')
++#endif
+ }
+ 
+ 
+@@ -206,6 +258,14 @@ std::wstring zen::formatUtcToLocalTime(time_t utcTime)
+ 
+ WeekDay impl::getFirstDayOfWeekImpl() //throw SysError
+ {
++#ifdef _WIN32
++    DWORD firstDay = 0; //[0-Monday, 6-Sunday]
++    if (::GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_IFIRSTDAYOFWEEK | LOCALE_RETURN_NUMBER,
++                          reinterpret_cast<LPWSTR>(&firstDay), sizeof(firstDay) / sizeof(wchar_t)) == 0)
++        THROW_LAST_SYS_ERROR("GetLocaleInfoEx(LOCALE_IFIRSTDAYOFWEEK)");
++    ASSERT_SYSERROR(firstDay <= 6);
++    return static_cast<WeekDay>(firstDay);
++#else
+     /*  testing: change locale via command line
+         ---------------------------------------
+         LC_TIME=en_DK.utf8    => Monday
+@@ -217,6 +277,7 @@ WeekDay impl::getFirstDayOfWeekImpl() //throw SysError
+     const int weekDayStartMonday = (weekDayStartSunday - 2 + 7) % 7; //[0-Monday, 6-Sunday]  7 == 0 in Z_7
+ 
+     return static_cast<WeekDay>(weekDayStartMonday);
++#endif
+ }
+ 
+ 
+diff --git a/zen/guid.h b/zen/guid.h
+index e31a8d6..3588237 100644
+--- a/zen/guid.h
++++ b/zen/guid.h
+@@ -5,9 +5,14 @@
+ // *****************************************************************************
+ #pragma once
+ 
++#ifdef _WIN32
++    #include <zen/sys_error.h>
++    #include <bcrypt.h>
++#else
+     #include <fcntl.h> //open
+     #include <unistd.h> //close, getentropy
+     #include <zen/sys_error.h>
++#endif
+     //#include <uuid/uuid.h> -> uuid_generate(), uuid_unparse(); avoid additional dependency for "sudo apt-get install uuid-dev"
+ 
+ namespace zen
+@@ -17,6 +22,12 @@ std::string generateGUID() //creates a 16-byte GUID
+ {
+     std::string guid(16, '\0');
+ 
++#ifdef _WIN32
++    if (::BCryptGenRandom(nullptr, reinterpret_cast<PUCHAR>(guid.data()), static_cast<ULONG>(guid.size()), BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0)
++        throw std::runtime_error(std::string(__FILE__) + '[' + numberTo<std::string>(__LINE__) + "] Failed to generate GUID via BCryptGenRandom.");
++    return guid;
++#else
++
+ #ifndef __GLIBC_PREREQ
+ #error Where is Glibc?
+ #endif
+@@ -44,6 +55,7 @@ std::string generateGUID() //creates a 16-byte GUID
+     }
+ #endif
+     return guid;
++#endif
+ 
+ }
+ }
+diff --git a/zen/serialize.h b/zen/serialize.h
+index 744df27..4fd9546 100644
+--- a/zen/serialize.h
++++ b/zen/serialize.h
+@@ -8,7 +8,11 @@
+ #include <functional>
+ #include "sys_error.h"
+     #include <bit>
++#ifdef _WIN32
++    #include <malloc.h>
++#else
+     #include <unistd.h> //sysconf
++#endif
+ //keep header clean from specific stream implementations! (e.g.file_io.h)! used by abstract.h!
+ 
+ namespace zen
+@@ -306,8 +310,17 @@ void unbufferedSave(const BinContainer& cont,
+ }
+ 
+ [[nodiscard]] inline
+-void* allocPageAligned(size_t size) //deallocate with ::free()
++void* allocPageAligned(size_t size)
+ {
++#ifdef _WIN32
++    SYSTEM_INFO si{};
++    ::GetSystemInfo(&si);
++    const size_t alignment = si.dwPageSize ? static_cast<size_t>(si.dwPageSize) : 4096;
++    void* rawBuf = ::_aligned_malloc(size, alignment);
++    if (!rawBuf)
++        throw BadAllocWithSize(size);
++    return rawBuf;
++#else
+     const long pageSize = ::sysconf(_SC_PAGESIZE); //-1 on error
+     if (pageSize <= 0)
+         throw std::runtime_error("sysconf(_SC_PAGESIZE) failed");
+@@ -325,6 +338,16 @@ void* allocPageAligned(size_t size) //deallocate with ::free()
+             throw std::runtime_error("posix_memalign(" + numberTo<std::string>(alignment) + ", " + numberTo<std::string>(size) + "): invalid alignment");
+     }
+     return rawBuf;
++#endif
++}
++
++inline void freePageAligned(void* p)
++{
++#ifdef _WIN32
++    ::_aligned_free(p);
++#else
++    ::free(p);
++#endif
+ }
+ 
+ 
+@@ -351,7 +374,7 @@ uint64_t /*streamSize*/ unbufferedStreamCopy(Function1 tryRead /*(void* buffer,
+     //macOS: - tryRead/tryWrite require page-aligned buffer for F_NOCACHE: https://developer.apple.com/forums/thread/25464#85794022
+     //       - alas: 1. "blockSize % page size = 0" not guaranteed (see comment above) 2. short reads/writes possible
+     void* rawBuf = allocPageAligned(bufCapacity); //throw std::bad_alloc
+-    ZEN_ON_SCOPE_EXIT(::free(rawBuf));
++    ZEN_ON_SCOPE_EXIT(freePageAligned(rawBuf));
+     std::byte* const buf = static_cast<std::byte*>(rawBuf); //reinterpret_cast<void**> for posix_memalign() would be UB!
+ 
+     uint64_t streamSize = 0;
 diff --git a/zen/socket.h b/zen/socket.h
 index c0cd671..8170da2 100644
 --- a/zen/socket.h
@@ -452,3 +1246,206 @@ index c0cd671..8170da2 100644
 +#endif
  }
  }
+diff --git a/zen/symlink_target.h b/zen/symlink_target.h
+index 790dbdc..9f1d6c9 100644
+--- a/zen/symlink_target.h
++++ b/zen/symlink_target.h
+@@ -8,8 +8,12 @@
+ #include "file_error.h"
+ #include "file_path.h"
+ 
++#ifdef _WIN32
++    #include <winioctl.h>
++#else
+     #include <unistd.h>
+     #include <stdlib.h> //realpath
++#endif
+ 
+ namespace zen
+ {
+@@ -41,6 +45,51 @@ namespace
+ //retrieve raw target data of symlink or junction
+ SymlinkRawContent getSymlinkRawContent_impl(const Zstring& linkPath) //throw SysError
+ {
++#ifdef _WIN32
++    const std::wstring wLink = utfTo<std::wstring>(linkPath);
++    HANDLE hLink = ::CreateFileW(wLink.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                                 nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
++    if (hLink == INVALID_HANDLE_VALUE)
++        THROW_LAST_SYS_ERROR("CreateFileW");
++    ZEN_ON_SCOPE_EXIT(::CloseHandle(hLink));
++
++    struct ReparseDataBuf {
++        ULONG  ReparseTag;
++        USHORT ReparseDataLength;
++        USHORT Reserved;
++        union {
++            struct { USHORT SubstituteNameOffset; USHORT SubstituteNameLength; USHORT PrintNameOffset; USHORT PrintNameLength; ULONG Flags; WCHAR PathBuffer[1]; } SymbolicLinkReparseBuffer;
++            struct { USHORT SubstituteNameOffset; USHORT SubstituteNameLength; USHORT PrintNameOffset; USHORT PrintNameLength; WCHAR PathBuffer[1]; } MountPointReparseBuffer;
++        };
++    };
++    std::vector<BYTE> rawBuf(MAXIMUM_REPARSE_DATA_BUFFER_SIZE);
++    DWORD bytesReturned = 0;
++    if (!::DeviceIoControl(hLink, FSCTL_GET_REPARSE_POINT, nullptr, 0, rawBuf.data(), static_cast<DWORD>(rawBuf.size()), &bytesReturned, nullptr))
++        THROW_LAST_SYS_ERROR("DeviceIoControl(FSCTL_GET_REPARSE_POINT)");
++
++    const auto* rdb = reinterpret_cast<const ReparseDataBuf*>(rawBuf.data());
++    std::wstring targetW;
++    if (rdb->ReparseTag == IO_REPARSE_TAG_SYMLINK)
++    {
++        const auto& sl = rdb->SymbolicLinkReparseBuffer;
++        const USHORT off = sl.PrintNameLength ? sl.PrintNameOffset : sl.SubstituteNameOffset;
++        const USHORT len = sl.PrintNameLength ? sl.PrintNameLength : sl.SubstituteNameLength;
++        targetW.assign(sl.PathBuffer + off / sizeof(WCHAR), len / sizeof(WCHAR));
++    }
++    else if (rdb->ReparseTag == IO_REPARSE_TAG_MOUNT_POINT)
++    {
++        const auto& mp = rdb->MountPointReparseBuffer;
++        const USHORT off = mp.PrintNameLength ? mp.PrintNameOffset : mp.SubstituteNameOffset;
++        const USHORT len = mp.PrintNameLength ? mp.PrintNameLength : mp.SubstituteNameLength;
++        targetW.assign(mp.PathBuffer + off / sizeof(WCHAR), len / sizeof(WCHAR));
++    }
++    else
++        throw SysError(formatSystemError("FSCTL_GET_REPARSE_POINT", L"", L"Unsupported reparse point tag."));
++
++    if (targetW.rfind(L"\\??\\", 0) == 0)
++        targetW.erase(0, 4);
++    return {.targetPath = utfTo<Zstring>(targetW)};
++#else
+     const size_t bufSize = 10000;
+     std::vector<char> buf(bufSize);
+ 
+@@ -54,16 +103,40 @@ SymlinkRawContent getSymlinkRawContent_impl(const Zstring& linkPath) //throw Sys
+         throw SysError(formatSystemError("readlink", L"", L"Buffer truncated."));
+ 
+     return {.targetPath = Zstring(buf.data(), bytesWritten)}; //readlink does not append 0-termination!
++#endif
+ }
+ 
+ 
+ Zstring getSymlinkResolvedPath_impl(const Zstring& linkPath) //throw SysError
+ {
++#ifdef _WIN32
++    const std::wstring wLink = utfTo<std::wstring>(linkPath);
++    HANDLE hFile = ::CreateFileW(wLink.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                                 nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
++    if (hFile == INVALID_HANDLE_VALUE)
++        THROW_LAST_SYS_ERROR("CreateFileW");
++    ZEN_ON_SCOPE_EXIT(::CloseHandle(hFile));
++
++    const DWORD needed = ::GetFinalPathNameByHandleW(hFile, nullptr, 0, FILE_NAME_NORMALIZED);
++    if (needed == 0)
++        THROW_LAST_SYS_ERROR("GetFinalPathNameByHandleW");
++    std::wstring buf(needed, L'\0');
++    const DWORD written = ::GetFinalPathNameByHandleW(hFile, buf.data(), needed, FILE_NAME_NORMALIZED);
++    if (written == 0 || written >= needed)
++        THROW_LAST_SYS_ERROR("GetFinalPathNameByHandleW");
++    buf.resize(written);
++    if (buf.rfind(L"\\\\?\\UNC\\", 0) == 0)
++        buf = L"\\\\" + buf.substr(8);
++    else if (buf.rfind(L"\\\\?\\", 0) == 0)
++        buf.erase(0, 4);
++    return utfTo<Zstring>(buf);
++#else
+     char* targetPath = ::realpath(linkPath.c_str(), nullptr /*resolved_path*/);
+     if (!targetPath)
+         THROW_LAST_SYS_ERROR("realpath");
+     ZEN_ON_SCOPE_EXIT(::free(targetPath));
+     return targetPath;
++#endif
+ }
+ }
+ 
+diff --git a/zen/sys_error.h b/zen/sys_error.h
+index 729a698..0715aea 100644
+--- a/zen/sys_error.h
++++ b/zen/sys_error.h
+@@ -10,19 +10,36 @@
+ #include "zstring.h"     //
+ #include "extra_log.h"   //
+ 
++#ifdef _WIN32
++    #ifndef WIN32_LEAN_AND_MEAN
++    #define WIN32_LEAN_AND_MEAN
++    #endif
++    #ifndef NOMINMAX
++    #define NOMINMAX
++    #endif
++    #include <windows.h>
++    #include <cerrno>
++#else
+     #include <glib.h>
+     #include <cerrno>
++#endif
+ 
+ namespace zen
+ {
+ //evaluate GetLastError()/errno and assemble specific error message
++#ifdef _WIN32
++    using ErrorCode = DWORD;
++#else
+     using ErrorCode = int;
++#endif
+ 
+ ErrorCode getLastError();
+ 
+ std::wstring formatSystemError(const std::string& functionName, const std::wstring& errorCode, const std::wstring& errorMsg);
+ std::wstring formatSystemError(const std::string& functionName, ErrorCode ec);
++#ifndef _WIN32
+     std::wstring formatGlibError(const std::string& functionName, GError* error);
++#endif
+ 
+ 
+ //A low-level exception class giving (non-translated) detail information only - same conceptional level like "GetLastError()"!
+@@ -58,7 +75,11 @@ private:
+ inline
+ ErrorCode getLastError()
+ {
++#ifdef _WIN32
++    return ::GetLastError();
++#else
+     return errno; //don't use "::" prefix, errno is a macro!
++#endif
+ }
+ 
+ 
+diff --git a/zen/time.h b/zen/time.h
+index 311ee56..79f7410 100644
+--- a/zen/time.h
++++ b/zen/time.h
+@@ -150,7 +150,11 @@ TimeComp getUtcTime(time_t utc)
+     utc -= secsPer400Years * cycles400;
+ 
+     std::tm ctc = {};
++#ifdef _WIN32
++    if (::gmtime_s(&ctc, &utc) != 0)
++#else
+     if (::gmtime_r(&utc, &ctc) == nullptr) //Linux, macOS: apparently NO limits (tested years 0 to 10.000!)
++#endif
+         return TimeComp();
+ 
+     ctc.tm_year += 400 * cycles400;
+@@ -177,7 +181,11 @@ TimeComp getLocalTime(time_t utc)
+     utc -= secsPer400Years * cycles400;
+ 
+     std::tm ctc = {};
++#ifdef _WIN32
++    if (::localtime_s(&ctc, &utc) != 0)
++#else
+     if (::localtime_r(&utc, &ctc) == nullptr)
++#endif
+         return TimeComp();
+ 
+     ctc.tm_year += 400 * cycles400;
+@@ -218,7 +226,11 @@ std::pair<time_t, bool /*success*/> utcToTimeT(const TimeComp& tc)
+     const int cycles400 = numeric::intDivFloor(ctc.tm_year + 1900 - 1970, 400);
+     ctc.tm_year -= 400 * cycles400;
+ 
++#ifdef _WIN32
++    const time_t utc = ::_mkgmtime(&ctc);
++#else
+     const time_t utc = ::timegm(&ctc);
++#endif
+     if (utc == -1)
+         return {};
+ 

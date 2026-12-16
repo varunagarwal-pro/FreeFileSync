@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(FreeFileSyncPortable VERSION 14.13.0 LANGUAGES CXX)
+project(FreeFileSyncPortable VERSION 14.14.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 26)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -20,6 +20,7 @@ add_compile_definitions(
 )
 
 if(WIN32)
+    enable_language(RC)
     add_compile_definitions(
         WIN32_LEAN_AND_MEAN
         NOMINMAX
@@ -253,6 +254,8 @@ if(UNIX AND NOT APPLE)
         INSTALL_RPATH "\$ORIGIN/lib"
     )
 elseif(WIN32)
+    target_sources(FreeFileSync PRIVATE "${FFS_ROOT}/ext/win32/resources/FreeFileSync.rc")
+    target_sources(RealTimeSync PRIVATE "${FFS_ROOT}/ext/win32/resources/RealTimeSync.rc")
     set(WIN32_SYS_LIBS
         dwmapi ole32 oleaut32 wbemuuid shell32 comctl32 ws2_32
         normaliz powrprof bcrypt gdi32 user32 advapi32 shlwapi uuid

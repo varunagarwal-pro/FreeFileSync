@@ -1,0 +1,32 @@
+#include <winver.h>
+
+1 ICON "FreeFileSync.ico"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION    14,14,0,0
+ PRODUCTVERSION 14,14,0,0
+ FILEFLAGSMASK  VS_FFI_FILEFLAGSMASK
+ FILEFLAGS      0x0L
+ FILEOS         VOS_NT_WINDOWS32
+ FILETYPE       VFT_APP
+ FILESUBTYPE    VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName",      "Varun Agarwal (@varunagarwal-pro)"
+            VALUE "FileDescription",  "FreeFileSync Modern Portable Edition"
+            VALUE "FileVersion",      "14.14.0.0"
+            VALUE "InternalName",     "FreeFileSync"
+            VALUE "LegalCopyright",   "GPLv3 / AGPLv3"
+            VALUE "OriginalFilename", "FreeFileSync.exe"
+            VALUE "ProductName",      "FreeFileSync Portable"
+            VALUE "ProductVersion",   "14.14.0.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

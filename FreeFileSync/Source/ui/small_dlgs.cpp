@@ -11,6 +11,8 @@
 #include <zen/build_info.h>
 #include <zen/file_io.h>
 #include <wx/wupdlock.h>
+#include <wx/filefn.h>
+#include <wx/log.h>
 #include <wx/filedlg.h>
 #include <wx/sound.h>
 #include <wx+/context_menu.h>
@@ -136,9 +138,18 @@ AboutDlg::AboutDlg(wxWindow* parent) : AboutDlgGenerated(parent)
 
     wxImage::AddHandler(new wxJPEGHandler /*ownership passed*/); //activate support for .jpg files
 
-    wxImage animalImg(utfTo<wxString>(appendPath(getResourceDirPath(), Zstr("Animal.dat"))), wxBITMAP_TYPE_JPEG);
+    wxImage animalImg;
+    {
+        const wxString animalPath = utfTo<wxString>(appendPath(getResourceDirPath(), Zstr("Animal.dat")));
+        if (wxFileExists(animalPath))
+        {
+            wxLogNull noLog;
+            animalImg.LoadFile(animalPath, wxBITMAP_TYPE_JPEG);
+        }
+        if (!animalImg.IsOk())
+            animalImg = loadImage("FreeFileSync").ConvertToImage();
+    }
     convertToVanillaImage(animalImg);
-    assert(animalImg.IsOk());
 
     //--------------------------------------------------------------------------
     //have animal + text match *final* dialog width

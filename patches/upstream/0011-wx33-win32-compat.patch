@@ -1,8 +1,8 @@
 diff --git a/FreeFileSync/Source/RealTimeSync/application.cpp b/FreeFileSync/Source/RealTimeSync/application.cpp
-index 1d2d000..199c44d 100644
+index 790a39c..cc129a9 100644
 --- a/FreeFileSync/Source/RealTimeSync/application.cpp
 +++ b/FreeFileSync/Source/RealTimeSync/application.cpp
-@@ -235,9 +235,6 @@ wxLayoutDirection Application::GetLayoutDirection() const { return languageLayou
+@@ -227,9 +227,6 @@ wxLayoutDirection Application::GetLayoutDirection() const { return languageLayou
  
  int Application::OnRun()
  {
@@ -13,10 +13,10 @@ index 1d2d000..199c44d 100644
      //exception => Windows: let it crash and create mini dump!!! Linux/macOS: std::exception::what() logged to console
          [[maybe_unused]] const int rc = wxApp::OnRun();
 diff --git a/FreeFileSync/Source/application.cpp b/FreeFileSync/Source/application.cpp
-index 0a29ad7..b50e2b0 100644
+index 5198468..a1c815f 100644
 --- a/FreeFileSync/Source/application.cpp
 +++ b/FreeFileSync/Source/application.cpp
-@@ -257,9 +257,6 @@ wxLayoutDirection Application::GetLayoutDirection() const { return languageLayou
+@@ -246,9 +246,6 @@ wxLayoutDirection Application::GetLayoutDirection() const { return languageLayou
  
  int Application::OnRun()
  {

@@ -1,3 +1,25 @@
+diff --git a/FreeFileSync/Source/ui/main_dlg.cpp b/FreeFileSync/Source/ui/main_dlg.cpp
+index 06e76ef..3d2582c 100644
+--- a/FreeFileSync/Source/ui/main_dlg.cpp
++++ b/FreeFileSync/Source/ui/main_dlg.cpp
+@@ -438,7 +438,7 @@ void updateTopButton(wxBitmapButton& btn,
+                      const wxColor& highlightCol /*optional*/)
+ {
+     wxColor backCol = highlightCol.IsOk() ? highlightCol : btn.GetBackgroundColour();
+-    if (backCol.IsTransparent()) //wxMAC: btn.GetBackgroundColour() == wxTransparentColor since wx 3.3.4!
++    if (backCol == wxTransparentColour) //wxMAC: btn.GetBackgroundColour() == wxTransparentColor since wx 3.3.4!
+         backCol = wxSystemSettings::GetColour(wxSYS_COLOUR_BTNFACE);
+ 
+     wxImage iconImg = highlightCol.IsOk() ? img : greyScale(img);
+@@ -6045,7 +6045,7 @@ void MainDialog::updateGuiForFolderPair()
+     addPairCountLast_ = addPairCountOpt;
+ 
+     wxAuiPaneInfo& dirPane = auiMgr_.GetPane(m_panelDirectoryPairs);
+-    if (dirPane.IsHorizontal())
++    if (dirPane.dock_direction == wxAUI_DOCK_TOP || dirPane.dock_direction == wxAUI_DOCK_BOTTOM)
+     {
+         dirPane.min_size.x = dipToWxsize(100);
+         dirPane.min_size.y  = firstPairHeight + addPairCountMin * addPairHeight;
 diff --git a/wx+/darkmode.cpp b/wx+/darkmode.cpp
 index 976ea24..3b81f4d 100644
 --- a/wx+/darkmode.cpp
@@ -88,10 +110,25 @@ index 976ea24..3b81f4d 100644
      catch (const SysError& e) { throw FileError(_("Failed to update the color theme."), e.toString()); }
  }
 diff --git a/wx+/dc.h b/wx+/dc.h
-index 0fef07c..562d59f 100644
+index 0fef07c..4a83548 100644
 --- a/wx+/dc.h
 +++ b/wx+/dc.h
-@@ -341,7 +341,9 @@ public:
+@@ -118,10 +118,11 @@ inline
+ double getWxsizeDpiScale()
+ {
+     //https://github.com/wxWidgets/wxWidgets/blob/d9d05c2bb201078f5e762c42458ca2f74af5b322/include/wx/window.h#L2060
+-#ifndef wxHAS_DPI_INDEPENDENT_PIXELS
+-#error why is wxHAS_DPI_INDEPENDENT_PIXELS not defined?
+-#endif
++#ifdef wxHAS_DPI_INDEPENDENT_PIXELS
+     return 1.0; //e.g. macOS, GTK3
++#else
++    return getScreenDpiScale(); //e.g. Windows (wxMSW uses physical pixels for wxSize)
++#endif
+ }
+ 
+ 
+@@ -341,7 +342,9 @@ public:
      {
          assert(wnd.IsDoubleBuffered());
          dc_.emplace<wxPaintDC>(&wnd);
