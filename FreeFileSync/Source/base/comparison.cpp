@@ -5,6 +5,7 @@
 // *****************************************************************************
 
 #include "comparison.h"
+#include "../ext/parallel_sync.h"
 #include <zen/perf.h>
 #include <zen/process_priority.h>
 #include <zen/time.h>
@@ -603,7 +604,8 @@ std::vector<SharedRef<BaseFolderPair>> ComparisonBuffer::compareByContent(const 
                 BinaryWorkload& bwl = fpWorkload[j];
                 ParallelOps& posL = bwl.parallelOpsL;
                 ParallelOps& posR = bwl.parallelOpsR;
-                const size_t newTaskCount = std::min({1uz               - posL.current, 1uz               - posR.current, bwl.filesToCompareBytewise.size()});
+                const size_t maxOps = ext::getEffectiveParallelOps(1, true);
+                const size_t newTaskCount = std::min({maxOps - posL.current, maxOps - posR.current, bwl.filesToCompareBytewise.size()});
                 if (&posL != &posR)
                     posL.current += newTaskCount; //
                 posR.current += newTaskCount;     //consider aliasing!

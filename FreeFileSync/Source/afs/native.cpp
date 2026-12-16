@@ -5,6 +5,8 @@
 // *****************************************************************************
 
 #include "native.h"
+#include "../ext/fast_copy.h"
+#include "../ext/parallel_native_scan.h"
 #include <zen/file_access.h>
 #include <zen/symlink_target.h>
 #include <zen/file_io.h>
@@ -300,9 +302,9 @@ private:
 };
 
 
-void traverseFolderRecursiveNative(const std::vector<std::pair<Zstring, std::shared_ptr<AFS::TraverserCallback>>>& workload /*throw X*/, size_t) //throw X
+void traverseFolderRecursiveNative(const std::vector<std::pair<Zstring, std::shared_ptr<AFS::TraverserCallback>>>& workload /*throw X*/, size_t parallelOps) //throw X
 {
-    SingleFolderTraverser dummy(workload); //throw X
+    ext::traverseFolderRecursiveParallel(workload, parallelOps); //throw X
 }
 //====================================================================================================
 //====================================================================================================
@@ -565,7 +567,9 @@ private:
 
         initComForThread(); //throw FileError
 
-        const zen::FileCopyResult nativeResult = copyNewFile(getNativePath(sourcePath), nativePathTarget, notifyUnbufferedIO); //throw FileError, ErrorTargetExisting, ErrorFileLocked, X
+        zen::FileCopyResult nativeResult;
+        if (!ext::tryFastCopyFile(getNativePath(sourcePath), nativePathTarget, notifyUnbufferedIO, nativeResult))
+            nativeResult = copyNewFile(getNativePath(sourcePath), nativePathTarget, notifyUnbufferedIO); //throw FileError, ErrorTargetExisting, ErrorFileLocked, X
 
         //at this point we know we created a new file, so it's fine to delete it for cleanup!
         ZEN_ON_SCOPE_FAIL(try { zen::removeFilePlain(nativePathTarget); }

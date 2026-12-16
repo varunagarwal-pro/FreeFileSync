@@ -1,0 +1,39 @@
+#pragma once
+
+#ifdef _WIN32
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+#include <zen/file_access.h>
+#include <zen/zstring.h>
+#include "../../afs/abstract.h"
+
+namespace ext::win32
+{
+struct Win32ScanSubDir
+{
+    zen::Zstring dirPath;
+    std::shared_ptr<fff::AFS::TraverserCallback> cb;
+};
+
+// Converts UTF-8 Zstring to UTF-16 with \\?\ long-path prefix when needed (> 240 chars)
+std::wstring toWin32LongPath(const zen::Zstring& utf8Path);
+
+// High-speed Windows 64-bit file copy via CopyFileExW with progress, cancellation,
+// and automatic Volume Shadow Copy (VSS) fallback on ERROR_SHARING_VIOLATION / ERROR_LOCK_VIOLATION.
+bool fastCopyFileW(const zen::Zstring& sourceFile,
+                   const zen::Zstring& targetFile,
+                   const zen::IoCallback& notifyUnbufferedIO,
+                   zen::FileCopyResult& outResult);
+
+// Fast parallel directory enumeration using FindFirstFileExW(FindExInfoBasic, FIND_FIRST_EX_LARGE_FETCH)
+void scanDirectoryFastW(const zen::Zstring& dirPath,
+                        fff::AFS::TraverserCallback& cb,
+                        std::mutex& cbMtx,
+                        std::vector<Win32ScanSubDir>& outSubDirs);
+
+// Applies Windows 11 DWM dark title bar + rounded corners to an HWND
+void applyDwmTheme(void* hwnd, bool isDark);
+} // namespace ext::win32
+#endif

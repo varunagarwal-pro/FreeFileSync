@@ -5,6 +5,7 @@
 // *****************************************************************************
 
 #include "synchronization.h"
+#include "../ext/parallel_sync.h"
 #include <tuple>
 #include <zen/process_priority.h>
 #include "algorithm.h"
@@ -1331,14 +1332,16 @@ void FolderPairSyncer::runPass(PassNo pass, SyncCtx& syncCtx, BaseFolderPair& ba
 
     AsyncCallback acb;                                //
     FolderPairSyncer fps(syncCtx, singleThread, acb); //manage life time: enclose InterruptibleThread's!!!
-    Workload workload(1, acb);
+    const size_t syncThreads = ext::getEffectiveParallelOps(1, true);
+    Workload workload(syncThreads, acb);
     workload.addWorkItems(fps.getFolderLevelWorkItems(pass, baseFolder, workload)); //initial workload: set *before* threads get access!
 
     std::vector<InterruptibleThread> worker;
     ZEN_ON_SCOPE_EXIT( for (InterruptibleThread& wt : worker) wt.requestStop(); ); //stop *all* at the same time before join!
 
-    size_t threadIdx = 0;
-    Zstring threadName = Zstr("Sync");
+    for (size_t threadIdx = 0; threadIdx < syncThreads; ++threadIdx)
+    {
+        Zstring threadName = Zstr("Sync[") + numberTo<Zstring>(threadIdx + 1) + Zstr("/") + numberTo<Zstring>(syncThreads) + Zstr("]");
         worker.emplace_back([threadIdx, &singleThread, &acb, &workload, threadName = std::move(threadName)]
         {
             setCurrentThreadName(threadName);
@@ -1352,6 +1355,7 @@ void FolderPairSyncer::runPass(PassNo pass, SyncCtx& syncCtx, BaseFolderPair& ba
                 workItem(); //throw ThreadStopRequest
             }
         });
+    }
     acb.waitUntilDone(UI_UPDATE_INTERVAL / 2 /*every ~25 ms*/, cb); //throw X
 }
 

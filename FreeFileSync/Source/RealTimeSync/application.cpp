@@ -5,6 +5,7 @@
 // *****************************************************************************
 
 #include "application.h"
+#include "../ext/ui_modernizer.h"
 #include "main_dlg.h"
 #include <zen/file_access.h>
 #include <zen/shutdown.h>
@@ -83,6 +84,7 @@ bool Application::OnInit()
     try { fff::setLanguage(globalCfg.programLanguage); } //throw FileError
     catch (const FileError& e) { logExtraError(e.toString()); }
 
+    ext::ui_modernizer::install(*this, L"RealTimeSync");
     try { imageResourcesInit(appendPath(fff::getResourceDirPath(), Zstr("Icons.zip"))); }
     catch (const FileError& e) { logExtraError(e.toString()); } //not critical in this context
 

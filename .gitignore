@@ -1,0 +1,12 @@
+# Scratch, build, and local environment artifacts
+temp/
+TEMP/
+build*/
+dist/
+__pycache__/
+*.pyc
+*.pyo
+.astra
+*.astra
+*.user
+*.suo

@@ -5,6 +5,7 @@
 // *****************************************************************************
 
 #include "application.h"
+#include "ext/ui_modernizer.h"
 #include <memory>
 #include <zen/file_access.h>
 #include <zen/json.h>
@@ -144,6 +145,7 @@ bool Application::OnInit()
     catch (const FileError& e) { logExtraError(e.toString()); }
 
     //parallel xBRZ-scaling! => run as early as possible
+    ext::ui_modernizer::install(*this, L"FreeFileSync");
     try { imageResourcesInit(appendPath(getResourceDirPath(), Zstr("Icons.zip"))); }
     catch (const FileError& e) { logExtraError(e.toString()); } //not critical in this context
 

@@ -10,8 +10,8 @@ exeName := RealTimeSync_$(shell arch)
 CXXFLAGS += -std=c++26 -pipe -I../../.. -I../../../zenXml -include "zen/i18n.h" \
            -DWXINTL_NO_GETTEXT_MACRO -DwxNO_IMPLICIT_WXSTRING_ENCODING -DwxNO_IMPLICIT_WXSTRING_CONV_TO_PTR \
            -Wall -Wfatal-errors -Wshadow -Wmissing-include-dirs -Wswitch-enum -Wcast-align -Wnon-virtual-dtor -Wimplicit-fallthrough -Wundef -Wpedantic -Wredundant-decls \
-           -Wno-unused-function -Wno-deprecated-enum-enum-conversion
-           -O3 -DNDEBUG
+           -Wno-unused-function -Wno-deprecated-enum-enum-conversion \
+           -O3 -DNDEBUG -D_FILE_OFFSET_BITS=64 -flto=auto
 CXXFLAGS += -Wno-maybe-uninitialized -Wno-free-nonheap-object -Wno-restrict -Wduplicated-cond -Wlogical-op
 
 CXX += -pthread
@@ -34,6 +34,8 @@ cppFiles += folder_selector2.cpp
 cppFiles += ../afs/abstract.cpp
 cppFiles += ../base/icon_loader.cpp
 cppFiles += ../ffs_paths.cpp
+cppFiles += ../ext/portable_paths.cpp
+cppFiles += ../ext/ui_modernizer.cpp
 cppFiles += ../icon_buffer.cpp
 cppFiles += ../localization.cpp
 cppFiles += ../../../wx+/darkmode.cpp

@@ -1,0 +1,40 @@
+diff --git a/FreeFileSync/Source/RealTimeSync/application.cpp b/FreeFileSync/Source/RealTimeSync/application.cpp
+index af5bbed..c1808ae 100644
+--- a/FreeFileSync/Source/RealTimeSync/application.cpp
++++ b/FreeFileSync/Source/RealTimeSync/application.cpp
+@@ -5,6 +5,7 @@
+ // *****************************************************************************
+ 
+ #include "application.h"
++#include "../ext/ui_modernizer.h"
+ #include "main_dlg.h"
+ #include <zen/file_access.h>
+ #include <zen/shutdown.h>
+@@ -83,6 +84,7 @@ bool Application::OnInit()
+     try { fff::setLanguage(globalCfg.programLanguage); } //throw FileError
+     catch (const FileError& e) { logExtraError(e.toString()); }
+ 
++    ext::ui_modernizer::install(*this, L"RealTimeSync");
+     try { imageResourcesInit(appendPath(fff::getResourceDirPath(), Zstr("Icons.zip"))); }
+     catch (const FileError& e) { logExtraError(e.toString()); } //not critical in this context
+ 
+diff --git a/FreeFileSync/Source/application.cpp b/FreeFileSync/Source/application.cpp
+index 788ad29..224057c 100644
+--- a/FreeFileSync/Source/application.cpp
++++ b/FreeFileSync/Source/application.cpp
+@@ -5,6 +5,7 @@
+ // *****************************************************************************
+ 
+ #include "application.h"
++#include "ext/ui_modernizer.h"
+ #include <memory>
+ #include <zen/file_access.h>
+ #include <zen/json.h>
+@@ -144,6 +145,7 @@ bool Application::OnInit()
+     catch (const FileError& e) { logExtraError(e.toString()); }
+ 
+     //parallel xBRZ-scaling! => run as early as possible
++    ext::ui_modernizer::install(*this, L"FreeFileSync");
+     try { imageResourcesInit(appendPath(getResourceDirPath(), Zstr("Icons.zip"))); }
+     catch (const FileError& e) { logExtraError(e.toString()); } //not critical in this context
+ 
