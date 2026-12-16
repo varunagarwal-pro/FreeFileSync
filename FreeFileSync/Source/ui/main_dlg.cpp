@@ -438,7 +438,7 @@ void updateTopButton(wxBitmapButton& btn,
                      const wxColor& highlightCol /*optional*/)
 {
     wxColor backCol = highlightCol.IsOk() ? highlightCol : btn.GetBackgroundColour();
-    if (backCol.IsTransparent()) //wxMAC: btn.GetBackgroundColour() == wxTransparentColor since wx 3.3.4!
+    if (backCol == wxTransparentColour) //wxMAC: btn.GetBackgroundColour() == wxTransparentColor since wx 3.3.4!
         backCol = wxSystemSettings::GetColour(wxSYS_COLOUR_BTNFACE);
 
     wxImage iconImg = highlightCol.IsOk() ? img : greyScale(img);
@@ -6036,7 +6036,7 @@ void MainDialog::updateGuiForFolderPair()
     addPairCountLast_ = addPairCountOpt;
 
     wxAuiPaneInfo& dirPane = auiMgr_.GetPane(m_panelDirectoryPairs);
-    if (dirPane.IsHorizontal())
+    if (dirPane.dock_direction == wxAUI_DOCK_TOP || dirPane.dock_direction == wxAUI_DOCK_BOTTOM)
     {
         dirPane.min_size.x = dipToWxsize(100);
         dirPane.min_size.y  = firstPairHeight + addPairCountMin * addPairHeight;

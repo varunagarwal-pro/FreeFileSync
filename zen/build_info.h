@@ -13,7 +13,7 @@ enum class BuildArch
     bit32,
     bit64,
 
-#ifdef __LP64__
+#if defined(__LP64__) || defined(_WIN64)
     program = bit64
 #else
     program = bit32

@@ -14,7 +14,7 @@ namespace ext::win32
 struct Win32ScanSubDir
 {
     Zstring dirPath;
-    std::shared_ptr<fff::AFS::TraverserCallback> cb;
+    std::shared_ptr<fff::AbstractFileSystem::TraverserCallback> cb;
 };
 
 // Converts UTF-8 Zstring to UTF-16 with \\?\ long-path prefix when needed (> 240 chars)
@@ -29,7 +29,7 @@ bool fastCopyFileW(const Zstring& sourceFile,
 
 // Fast parallel directory enumeration using FindFirstFileExW(FindExInfoBasic, FIND_FIRST_EX_LARGE_FETCH)
 void scanDirectoryFastW(const Zstring& dirPath,
-                        fff::AFS::TraverserCallback& cb,
+                        fff::AbstractFileSystem::TraverserCallback& cb,
                         std::mutex& cbMtx,
                         std::vector<Win32ScanSubDir>& outSubDirs);
 
