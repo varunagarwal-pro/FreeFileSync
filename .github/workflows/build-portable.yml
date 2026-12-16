@@ -17,7 +17,12 @@ on:
       publish_release:
         description: "Create/Update GitHub Release with portable .zip assets"
         type: boolean
-        default: false
+        default: true
+      release_tag:
+        description: "Optional release tag (defaults to v<ffsVersion> from version.h)"
+        type: string
+        required: false
+        default: ""
 
 concurrency:
   group: portable-${{ github.ref }}
@@ -234,11 +239,27 @@ jobs:
       - name: Generate Combined SHA256SUMS.txt
         run: (cd release-assets && sha256sum *.zip > SHA256SUMS.txt)
 
+      - name: Resolve Release Tag & Title
+        id: release_meta
+        env:
+          INPUT_RELEASE_TAG: ${{ github.event.inputs.release_tag }}
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [[ -n "${INPUT_RELEASE_TAG}" ]]; then
+            TAG="${INPUT_RELEASE_TAG}"
+          else
+            VER=$(grep -oP 'ffsVersion\[\]\s*=\s*"\K[^"]+' FreeFileSync/Source/version/version.h)
+            TAG="v${VER}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "title=FreeFileSync Portable ${TAG}" >> "$GITHUB_OUTPUT"
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v14.13.0-{0}', github.run_number) }}
-          name: "FreeFileSync Portable ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'Build' }}"
+          tag_name: ${{ steps.release_meta.outputs.tag }}
+          name: ${{ steps.release_meta.outputs.title }}
           generate_release_notes: true
           files: |
             release-assets/*.zip
