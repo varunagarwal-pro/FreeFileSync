@@ -27,6 +27,8 @@ ALLOWED_ZONE1_PATCHED_FILES = {
     "FreeFileSync/Source/base/synchronization.cpp",
     "zen/build_info.h",
     "zen/file_io.cpp",
+    "zen/argon2.cpp",
+    "xBRZ/src/xbrz.cpp",
 }
 
 ALLOWED_ZONE4_REPLACED_RESOURCES = {
@@ -44,6 +46,7 @@ SOVEREIGN_PREFIXES = (
     ".github/",
     "CMakeLists.txt",
     "README.md",
+    ".gitattributes",
     ".gitignore",
     "varun.txt",
 )
