@@ -15,6 +15,8 @@ add_compile_definitions(
     wxNO_IMPLICIT_WXSTRING_CONV_TO_PTR
     _FILE_OFFSET_BITS=64
     NDEBUG
+    MAX_SFTP_READ_SIZE=30000
+    MAX_SFTP_OUTGOING_SIZE=30000
 )
 
 add_compile_options(

@@ -140,12 +140,14 @@ jobs:
             mingw-w64-ucrt-x86_64-curl
             mingw-w64-ucrt-x86_64-libssh2
             mingw-w64-ucrt-x86_64-libidn2
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-python
             mingw-w64-ucrt-x86_64-python-pillow
             zip
 
       - name: Apply Zone-4 Overlays (Icons & CSS)
         run: |
-          python3 overlays/icons/generate_icons.py
+          python overlays/icons/generate_icons.py
           cp overlays/css/Gtk3Styles.css FreeFileSync/Build/Resources/Gtk3Styles.css
 
       - name: Configure & Build (UCRT64 C++26, -O3, LTO, 64-bit)
@@ -177,7 +179,7 @@ jobs:
           echo "ARTIFACT_NAME=${PKG}.zip" >> "$GITHUB_ENV"
 
       - name: Run Smoke & Portable Isolation Tests
-        run: python3 tests/smoke_test.py --bundle "${{ env.ARTIFACT_NAME }}" --platform windows
+        run: python tests/smoke_test.py --bundle "${{ env.ARTIFACT_NAME }}" --platform windows
 
       - name: Upload Windows x64 Portable Artifact
         uses: actions/upload-artifact@v4
