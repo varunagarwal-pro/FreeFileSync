@@ -1,5 +1,5 @@
 diff --git a/wx+/darkmode.cpp b/wx+/darkmode.cpp
-index b168f51..e6df15e 100644
+index 976ea24..3b81f4d 100644
 --- a/wx+/darkmode.cpp
 +++ b/wx+/darkmode.cpp
 @@ -5,6 +5,7 @@
@@ -76,10 +76,10 @@ index b168f51..e6df15e 100644
  }
  
  
-@@ -92,7 +93,10 @@ void zen::changeColorTheme(ColorTheme colTheme) //throw ErrorRestartRequired, Fi
+@@ -92,7 +93,10 @@ void zen::changeColorTheme(ColorTheme colTheme) //throw FileError, ErrorRestartR
              assert(rv != wxApp::AppearanceResult::CannotChange), //unused since wx 3.3.4
-                    throw SysError(formatSystemError("wxApp::SetAppearance", L"", L"" /*errorMsg*/));
-                 
+             throw SysError(formatSystemError("wxApp::SetAppearance", L"", L"" /*errorMsg*/));
+ 
 +#if wxCHECK_VERSION(3, 3, 4)
          refGlobalColorHook() = std::make_unique<SysColorsHook>();
 +#endif
@@ -102,7 +102,7 @@ index 0fef07c..562d59f 100644
  
      operator wxDC& ()
 diff --git a/wx+/grid.cpp b/wx+/grid.cpp
-index ecec8da..d419c78 100644
+index 9c11ece..803ee13 100644
 --- a/wx+/grid.cpp
 +++ b/wx+/grid.cpp
 @@ -19,7 +19,9 @@

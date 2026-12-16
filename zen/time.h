@@ -150,11 +150,7 @@ TimeComp getUtcTime(time_t utc)
     utc -= secsPer400Years * cycles400;
 
     std::tm ctc = {};
-#ifdef _WIN32
-    if (::gmtime_s(&ctc, &utc) != 0)
-#else
     if (::gmtime_r(&utc, &ctc) == nullptr) //Linux, macOS: apparently NO limits (tested years 0 to 10.000!)
-#endif
         return TimeComp();
 
     ctc.tm_year += 400 * cycles400;
@@ -181,11 +177,7 @@ TimeComp getLocalTime(time_t utc)
     utc -= secsPer400Years * cycles400;
 
     std::tm ctc = {};
-#ifdef _WIN32
-    if (::localtime_s(&ctc, &utc) != 0)
-#else
     if (::localtime_r(&utc, &ctc) == nullptr)
-#endif
         return TimeComp();
 
     ctc.tm_year += 400 * cycles400;
@@ -214,7 +206,8 @@ std::pair<time_t, bool /*success*/> utcToTimeT(const TimeComp& tc)
     std::tm ctc = impl::toClibTimeComponents(tc);
     ctc.tm_isdst = 0; //"Zero (0) to indicate that standard time is in effect" => unused by _mkgmtime, but take no chances
 
-    static_assert(sizeof(time_t) >= 8);
+    static_assert(sizeof(time_t) >= 8 || std::string_view{&__DATE__[7]} <= "2036", "32-bit Icarus is flying too close to the 2038 sun!");
+
     /*  Windows: _mkgmtime() only works for years [1970, 3001]
         macOS: timegm() requires tm_year >= 1900; apparently no upper limit (tested until year 10.000!)
         Linux, 64-bit: apparently NO limits (tested years 0 to 10.000!)
@@ -225,11 +218,7 @@ std::pair<time_t, bool /*success*/> utcToTimeT(const TimeComp& tc)
     const int cycles400 = numeric::intDivFloor(ctc.tm_year + 1900 - 1970, 400);
     ctc.tm_year -= 400 * cycles400;
 
-#ifdef _WIN32
-    const time_t utc = ::_mkgmtime(&ctc);
-#else
     const time_t utc = ::timegm(&ctc);
-#endif
     if (utc == -1)
         return {};
 
@@ -285,7 +274,7 @@ Zstring formatTime(const Zchar* format, const TimeComp& tc)
 
     Zstring buf(256, Zstr('\0'));
     //strftime() craziness on invalid input:
-    //  VS 2010: CRASH unless "_invalid_parameter_handler" is set: https://docs.microsoft.com/en-us/cpp/c-runtime-library/parameter-validation
+    //  VS 2010: CRASH unless "_invalid_parameter_handler" is set: https://learn.microsoft.com/en-us/cpp/c-runtime-library/parameter-validation
     //  GCC: returns 0, apparently no crash. Still, considering some clib maintainer's comments, we should expect the worst!
     //  Windows: avoid char-based strftime() which uses ANSI encoding! (e.g. support Greek letters for AM/PM)
     const size_t charsWritten = std::strftime(buf.data(), buf.size(), format, &ctc);

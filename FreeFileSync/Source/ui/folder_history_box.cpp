@@ -6,9 +6,7 @@
 
 #include "folder_history_box.h"
 #include <wx+/dc.h>
-#ifndef _WIN32
     #include <gtk/gtk.h>
-#endif
 #include "../afs/concrete.h"
 
 using namespace zen;
@@ -46,10 +44,8 @@ FolderHistoryBox::FolderHistoryBox(wxWindow* parent,
     //2. even if we handle "drag-data-received" for "text/uri-list" this doesn't consider logic in dirname.cpp
     //=> disable all drop events on the text control (disables text drop, too, but not a big loss)
     //=> all drops are nicely propagated as regular file drop events like they should have been in the first place!
-#ifndef _WIN32
     if (GtkWidget* widget = GetConnectWidget())
         ::gtk_drag_dest_unset(widget);
-#endif
 }
 
 

@@ -1,6 +1,6 @@
 # FreeFileSync Modern Portable Fork (64-bit)
 
-> **Upstream Fork Notice:** This repository is a **64-bit modern, portable fork** of [FreeFileSync](https://freefilesync.org/) (upstream baseline `v14.13`, copyright © Zenju).
+> **Upstream Fork Notice:** This repository is a **64-bit modern, portable fork** of [FreeFileSync](https://freefilesync.org/) (upstream baseline `v14.14`, copyright © Zenju).
 > All architecture enhancements, concurrency upgrades, Fluent 2 UI modernization, true Portable Mode, Windows Volume Shadow Copy (VSS) locked-file support, and the complete native Win32 portability layer restoring the platform code stripped from the upstream source archive were designed and implemented by **Varun Agarwal ([`@varunagarwal-pro`](https://github.com/varunagarwal-pro))**.
 
 [![Build Portable Releases](https://github.com/varunagarwal-pro/FreeFileSync/actions/workflows/build-portable.yml/badge.svg)](https://github.com/varunagarwal-pro/FreeFileSync/actions/workflows/build-portable.yml)
@@ -19,7 +19,7 @@ This fork engineered by **Varun Agarwal** transforms FreeFileSync into a **zero-
 
 ## Key Enhancements (By Varun Agarwal)
 
-| Capability | Upstream Public Source (`14.13`) | This Fork (`varunagarwal-pro/FreeFileSync`) |
+| Capability | Upstream Public Source (`14.14`) | This Fork (`varunagarwal-pro/FreeFileSync`) |
 | :--- | :--- | :--- |
 | **Native Windows x64 Implementation** | Stripped from public source tarball (fails immediately on `glib.h` / POSIX APIs) | **Complete native Win32 portability layer (`ext/win32/port/`)** across 17 sovereign modules + Win32 headers: `\\?\` long paths (>260 chars), COM `IFileOperation` Recycle Bin, `IShellItemImageFactory` Explorer thumbnails, `ReadDirectoryChangesW` RealTimeSync watcher, full NTFS ACL/Owner/Group copy, `RtlGetVersion`, `NormalizeString`, Winsock2 + `WSAPoll`, `BCryptGenRandom` |
 | **Locked File Copy (Windows VSS)** | Not in public source | **On-demand Windows Volume Shadow Copy Service (VSS)** via WMI COM (`Win32_ShadowCopy::Create`) in `ext/win32/vss_snapshot.cpp`, automatically reading locked files (`ERROR_SHARING_VIOLATION` / `ERROR_LOCK_VIOLATION`) when elevated, with per-volume snapshot caching and automatic cleanup |
@@ -34,10 +34,10 @@ This fork engineered by **Varun Agarwal** transforms FreeFileSync into a **zero-
 
 ## Portable Bundle Layout
 
-Both `FreeFileSync-Portable-v14.13-linux-x64.zip` and `FreeFileSync-Portable-v14.13-windows-x64.zip` unpack to a self-contained directory you can run from any folder or USB drive:
+Both `FreeFileSync-Portable-v14.14-linux-x64.zip` and `FreeFileSync-Portable-v14.14-windows-x64.zip` unpack to a self-contained directory you can run from any folder or USB drive:
 
 ```text
-FreeFileSync-Portable-v14.13-<platform>-x64/
+FreeFileSync-Portable-v14.14-<platform>-x64/
 ├── Bin/                     # 64-bit FreeFileSync & RealTimeSync binaries + bundled runtime libs/DLLs
 ├── Resources/               # 200 HiDPI Icons.zip, Languages.zip, Gtk3Styles.css
 ├── Data/                    # All portable configs, logs, and GlobalSettings.xml

@@ -104,11 +104,11 @@ public:
         if (trimCpy(server).empty())
             throw SysError(_("Server name must not be empty."));
 
-    //verify that ::signal(SIGPIPE, SIG_IGN) was set globally for this process
-    // => better alternative to ::send(..., MSG_NOSIGNAL) on Linux and ::setsockopt(SO_NOSIGPIPE) on macOS
+        //verify that ::signal(SIGPIPE, SIG_IGN) was set globally for this process
+        // => better alternative to ::send(..., MSG_NOSIGNAL) on Linux and ::setsockopt(SO_NOSIGPIPE) on macOS
 #ifndef _WIN32
-   [[maybe_unused]] struct sigaction act{};
-    assert(::sigaction(SIGPIPE, nullptr, &act) == 0 && act.sa_handler == SIG_IGN);
+        [[maybe_unused]] struct sigaction act {};
+        assert(::sigaction(SIGPIPE, nullptr, &act) == 0 && act.sa_handler == SIG_IGN);
 #endif
 
         Zstring nodeName = server; //macOS supports IDN out of the box, it seems :) - unlike Linux:

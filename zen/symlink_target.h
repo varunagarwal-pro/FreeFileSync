@@ -8,12 +8,8 @@
 #include "file_error.h"
 #include "file_path.h"
 
-#ifdef _WIN32
-    #include <winioctl.h>
-#else
     #include <unistd.h>
     #include <stdlib.h> //realpath
-#endif
 
 namespace zen
 {
@@ -45,51 +41,6 @@ namespace
 //retrieve raw target data of symlink or junction
 SymlinkRawContent getSymlinkRawContent_impl(const Zstring& linkPath) //throw SysError
 {
-#ifdef _WIN32
-    const std::wstring wLink = utfTo<std::wstring>(linkPath);
-    HANDLE hLink = ::CreateFileW(wLink.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                 nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-    if (hLink == INVALID_HANDLE_VALUE)
-        THROW_LAST_SYS_ERROR("CreateFileW");
-    ZEN_ON_SCOPE_EXIT(::CloseHandle(hLink));
-
-    struct ReparseDataBuf {
-        ULONG  ReparseTag;
-        USHORT ReparseDataLength;
-        USHORT Reserved;
-        union {
-            struct { USHORT SubstituteNameOffset; USHORT SubstituteNameLength; USHORT PrintNameOffset; USHORT PrintNameLength; ULONG Flags; WCHAR PathBuffer[1]; } SymbolicLinkReparseBuffer;
-            struct { USHORT SubstituteNameOffset; USHORT SubstituteNameLength; USHORT PrintNameOffset; USHORT PrintNameLength; WCHAR PathBuffer[1]; } MountPointReparseBuffer;
-        };
-    };
-    std::vector<BYTE> rawBuf(MAXIMUM_REPARSE_DATA_BUFFER_SIZE);
-    DWORD bytesReturned = 0;
-    if (!::DeviceIoControl(hLink, FSCTL_GET_REPARSE_POINT, nullptr, 0, rawBuf.data(), static_cast<DWORD>(rawBuf.size()), &bytesReturned, nullptr))
-        THROW_LAST_SYS_ERROR("DeviceIoControl(FSCTL_GET_REPARSE_POINT)");
-
-    const auto* rdb = reinterpret_cast<const ReparseDataBuf*>(rawBuf.data());
-    std::wstring targetW;
-    if (rdb->ReparseTag == IO_REPARSE_TAG_SYMLINK)
-    {
-        const auto& sl = rdb->SymbolicLinkReparseBuffer;
-        const USHORT off = sl.PrintNameLength ? sl.PrintNameOffset : sl.SubstituteNameOffset;
-        const USHORT len = sl.PrintNameLength ? sl.PrintNameLength : sl.SubstituteNameLength;
-        targetW.assign(sl.PathBuffer + off / sizeof(WCHAR), len / sizeof(WCHAR));
-    }
-    else if (rdb->ReparseTag == IO_REPARSE_TAG_MOUNT_POINT)
-    {
-        const auto& mp = rdb->MountPointReparseBuffer;
-        const USHORT off = mp.PrintNameLength ? mp.PrintNameOffset : mp.SubstituteNameOffset;
-        const USHORT len = mp.PrintNameLength ? mp.PrintNameLength : mp.SubstituteNameLength;
-        targetW.assign(mp.PathBuffer + off / sizeof(WCHAR), len / sizeof(WCHAR));
-    }
-    else
-        throw SysError(formatSystemError("FSCTL_GET_REPARSE_POINT", L"", L"Unsupported reparse point tag."));
-
-    if (targetW.rfind(L"\\??\\", 0) == 0)
-        targetW.erase(0, 4);
-    return {.targetPath = utfTo<Zstring>(targetW)};
-#else
     const size_t bufSize = 10000;
     std::vector<char> buf(bufSize);
 
@@ -103,40 +54,16 @@ SymlinkRawContent getSymlinkRawContent_impl(const Zstring& linkPath) //throw Sys
         throw SysError(formatSystemError("readlink", L"", L"Buffer truncated."));
 
     return {.targetPath = Zstring(buf.data(), bytesWritten)}; //readlink does not append 0-termination!
-#endif
 }
 
 
 Zstring getSymlinkResolvedPath_impl(const Zstring& linkPath) //throw SysError
 {
-#ifdef _WIN32
-    const std::wstring wLink = utfTo<std::wstring>(linkPath);
-    HANDLE hFile = ::CreateFileW(wLink.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                 nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
-    if (hFile == INVALID_HANDLE_VALUE)
-        THROW_LAST_SYS_ERROR("CreateFileW");
-    ZEN_ON_SCOPE_EXIT(::CloseHandle(hFile));
-
-    const DWORD needed = ::GetFinalPathNameByHandleW(hFile, nullptr, 0, FILE_NAME_NORMALIZED);
-    if (needed == 0)
-        THROW_LAST_SYS_ERROR("GetFinalPathNameByHandleW");
-    std::wstring buf(needed, L'\0');
-    const DWORD written = ::GetFinalPathNameByHandleW(hFile, buf.data(), needed, FILE_NAME_NORMALIZED);
-    if (written == 0 || written >= needed)
-        THROW_LAST_SYS_ERROR("GetFinalPathNameByHandleW");
-    buf.resize(written);
-    if (buf.rfind(L"\\\\?\\UNC\\", 0) == 0)
-        buf = L"\\\\" + buf.substr(8);
-    else if (buf.rfind(L"\\\\?\\", 0) == 0)
-        buf.erase(0, 4);
-    return utfTo<Zstring>(buf);
-#else
     char* targetPath = ::realpath(linkPath.c_str(), nullptr /*resolved_path*/);
     if (!targetPath)
         THROW_LAST_SYS_ERROR("realpath");
     ZEN_ON_SCOPE_EXIT(::free(targetPath));
     return targetPath;
-#endif
 }
 }
 

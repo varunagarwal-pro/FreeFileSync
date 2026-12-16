@@ -14,9 +14,7 @@
 #include <wx/settings.h>
 #include "color_tools.h"
 #include "dc.h"
-#ifndef _WIN32
     #include <gtk/gtk.h>
-#endif
 
 namespace zen
 {
@@ -95,11 +93,9 @@ void fixSpinCtrl(wxSpinCtrl& spinCtrl)
 
 
     //-----------------------------------------------------------------------
-#ifndef _WIN32
     //there's no way to set width using GTK's CSS! =>
     spinCtrl.InvalidateBestSize();
     ::gtk_entry_set_width_chars(GTK_ENTRY(spinCtrl.m_widget), 3);
-#endif
 
 #if 0 //apparently not needed!?
     if (::gtk_check_version(3, 12, 0) == NULL)
@@ -218,7 +214,7 @@ void setTextWithUrls(wxRichTextCtrl& richCtrl, const wxString& newText)
 
     [[maybe_unused]] const bool unbindOk1 = richCtrl.Unbind(wxEVT_TEXT_URL, launchUrl);
     if (std::any_of(blocks.begin(), blocks.end(), [](const auto& item) { return item.first == BlockType::url; }))
-    /**/richCtrl.Bind(wxEVT_TEXT_URL, launchUrl);
+        richCtrl.Bind(wxEVT_TEXT_URL, launchUrl);
 
     struct UserData : public wxObject
     {

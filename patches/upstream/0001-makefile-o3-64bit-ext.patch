@@ -1,14 +1,12 @@
 diff --git a/FreeFileSync/Source/Makefile b/FreeFileSync/Source/Makefile
-index f1c4dd7..d42f02c 100755
+index 6b9b744..d42f02c 100644
 --- a/FreeFileSync/Source/Makefile
 +++ b/FreeFileSync/Source/Makefile
-@@ -10,8 +10,8 @@ exeName := FreeFileSync_$(shell arch)
- CXXFLAGS += -std=c++26 -pipe -I../.. -I../../zenXml -include "zen/i18n.h" \
+@@ -11,7 +11,7 @@ CXXFLAGS += -std=c++26 -pipe -I../.. -I../../zenXml -include "zen/i18n.h" \
             -DWXINTL_NO_GETTEXT_MACRO -DwxNO_IMPLICIT_WXSTRING_ENCODING -DwxNO_IMPLICIT_WXSTRING_CONV_TO_PTR \
             -Wall -Wfatal-errors -Wshadow -Wmissing-include-dirs -Wswitch-enum -Wcast-align -Wnon-virtual-dtor -Wimplicit-fallthrough -Wundef -Wpedantic -Wredundant-decls \
--           -Wno-unused-function -Wno-deprecated-enum-enum-conversion
+            -Wno-unused-function -Wno-deprecated-enum-enum-conversion \
 -           -O3 -DNDEBUG
-+           -Wno-unused-function -Wno-deprecated-enum-enum-conversion \
 +           -O3 -DNDEBUG -D_FILE_OFFSET_BITS=64 -flto=auto
  CXXFLAGS += -Wno-maybe-uninitialized -Wno-free-nonheap-object -Wno-restrict -Wduplicated-cond -Wlogical-op
  
@@ -25,16 +23,14 @@ index f1c4dd7..d42f02c 100755
  cppFiles += base/binary.cpp
  cppFiles += base/comparison.cpp
 diff --git a/FreeFileSync/Source/RealTimeSync/Makefile b/FreeFileSync/Source/RealTimeSync/Makefile
-index df6c529..293d5c6 100755
+index ddcf354..293d5c6 100644
 --- a/FreeFileSync/Source/RealTimeSync/Makefile
 +++ b/FreeFileSync/Source/RealTimeSync/Makefile
-@@ -10,8 +10,8 @@ exeName := RealTimeSync_$(shell arch)
- CXXFLAGS += -std=c++26 -pipe -I../../.. -I../../../zenXml -include "zen/i18n.h" \
+@@ -11,7 +11,7 @@ CXXFLAGS += -std=c++26 -pipe -I../../.. -I../../../zenXml -include "zen/i18n.h"
             -DWXINTL_NO_GETTEXT_MACRO -DwxNO_IMPLICIT_WXSTRING_ENCODING -DwxNO_IMPLICIT_WXSTRING_CONV_TO_PTR \
             -Wall -Wfatal-errors -Wshadow -Wmissing-include-dirs -Wswitch-enum -Wcast-align -Wnon-virtual-dtor -Wimplicit-fallthrough -Wundef -Wpedantic -Wredundant-decls \
--           -Wno-unused-function -Wno-deprecated-enum-enum-conversion
+            -Wno-unused-function -Wno-deprecated-enum-enum-conversion \
 -           -O3 -DNDEBUG
-+           -Wno-unused-function -Wno-deprecated-enum-enum-conversion \
 +           -O3 -DNDEBUG -D_FILE_OFFSET_BITS=64 -flto=auto
  CXXFLAGS += -Wno-maybe-uninitialized -Wno-free-nonheap-object -Wno-restrict -Wduplicated-cond -Wlogical-op
  

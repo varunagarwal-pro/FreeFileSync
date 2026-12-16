@@ -22,9 +22,7 @@
 #include "../ffs_paths.h"
 #include "../version/version.h"
 
-#ifndef _WIN32
     #include <gtk/gtk.h>
-#endif
 
 using namespace zen;
 using namespace rts;
@@ -98,7 +96,7 @@ MainDialog::MainDialog(const Zstring& cfgFilePath) :
     MainDlgGenerated(nullptr),
     lastRunConfigPath_(appendPath(fff::getConfigDirPath(), Zstr("LastRun.ffs_real")))
 {
-    SetIcon(getRtsIcon()); //set application icon
+    SetIcons(getRtsIcon()); //set application icon
 
     setRelativeFontSize(*m_buttonStart, 1.5);
 

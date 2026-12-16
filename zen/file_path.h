@@ -9,14 +9,10 @@
 
 namespace zen
 {
-#ifdef _WIN32
-    const Zchar FILE_NAME_SEPARATOR = '\\';
-#else
     const Zchar FILE_NAME_SEPARATOR = '/';
-#endif
 
 /* forbidden characters in file names:
-   Windows: <>:"/\|?*   https://docs.microsoft.com/de-de/windows/win32/fileio/naming-a-file#naming-conventions
+   Windows: <>:"/\|?*   https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file#naming-conventions
    Linux: /
    macOS: :
 */

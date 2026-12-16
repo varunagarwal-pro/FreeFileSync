@@ -81,7 +81,7 @@ bool zen::equalAppearance(ColorTheme colTheme1, ColorTheme colTheme2)
 }
 
 
-void zen::changeColorTheme(ColorTheme colTheme) //throw ErrorRestartRequired, FileError
+void zen::changeColorTheme(ColorTheme colTheme) //throw FileError, ErrorRestartRequired
 {
     if (colTheme == ColorTheme::System) //SetAppearance(System) isn't working reliably! surprise!?
         colTheme = *globalDefaultThemeIsDark ? ColorTheme::Dark : ColorTheme::Light;
@@ -91,8 +91,8 @@ void zen::changeColorTheme(ColorTheme colTheme) //throw ErrorRestartRequired, Fi
         if (const wxApp::AppearanceResult rv = wxTheApp->SetAppearance(colTheme);
             rv != wxApp::AppearanceResult::Ok)
             assert(rv != wxApp::AppearanceResult::CannotChange), //unused since wx 3.3.4
-                   throw SysError(formatSystemError("wxApp::SetAppearance", L"", L"" /*errorMsg*/));
-                
+            throw SysError(formatSystemError("wxApp::SetAppearance", L"", L"" /*errorMsg*/));
+
 #if wxCHECK_VERSION(3, 3, 4)
         refGlobalColorHook() = std::make_unique<SysColorsHook>();
 #endif

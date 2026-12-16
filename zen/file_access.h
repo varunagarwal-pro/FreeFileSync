@@ -8,7 +8,6 @@
 #include "file_path.h" //we'll need this later anyway!
 #include "file_error.h"
 #include "serialize.h" //IoCallback
-    #include <ctime>
     #include <sys/stat.h>
 
 namespace zen
@@ -19,11 +18,7 @@ namespace zen
 const int FAT_FILE_TIME_PRECISION_SEC = 2; //https://devblogs.microsoft.com/oldnewthing/?p=83
 //https://web.archive.org/web/20141127143832/http://support.microsoft.com/kb/127830
 
-#ifdef _WIN32
-using FileIndex = uint64_t;
-#else
 using FileIndex = ino_t;
-#endif
 using FileTimeNative = timespec;
 
 inline time_t nativeFileTimeToTimeT(const timespec& ft) { return ft.tv_sec; } //follow File Explorer: always round down!

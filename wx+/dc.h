@@ -118,11 +118,10 @@ inline
 double getWxsizeDpiScale()
 {
     //https://github.com/wxWidgets/wxWidgets/blob/d9d05c2bb201078f5e762c42458ca2f74af5b322/include/wx/window.h#L2060
-#ifdef wxHAS_DPI_INDEPENDENT_PIXELS
-    return 1.0; //e.g. macOS, GTK3
-#else
-    return getScreenDpiScale(); //e.g. Windows (wxMSW uses physical pixels for wxSize)
+#ifndef wxHAS_DPI_INDEPENDENT_PIXELS
+#error why is wxHAS_DPI_INDEPENDENT_PIXELS not defined?
 #endif
+    return 1.0; //e.g. macOS, GTK3
 }
 
 

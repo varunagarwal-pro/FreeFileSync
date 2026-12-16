@@ -3,7 +3,7 @@
 ![Status](https://img.shields.io/badge/Status-Implemented-0E9F6E) ![Architecture](https://img.shields.io/badge/Architecture-4--Zone%20Overlay-0F6CBD) ![Targets](https://img.shields.io/badge/Targets-Linux%20x64%20%7C%20Windows%20x64-4F46E5)
 
 > **Audience:** Human maintainers and AI coding agents.
-> **Baseline:** `hkneptune/freefilesync` (`FreeFileSync 14.13`, commit `211948600a8d`).
+> **Baseline:** `hkneptune/freefilesync` (`FreeFileSync 14.14`, commit `c3d038d6c56e`).
 
 ---
 
