@@ -374,6 +374,7 @@ def main() -> int:
         print(f"ERROR: {icons_zip} not found", file=sys.stderr)
         return 1
 
+    app_icons_dir = Path(__file__).resolve().parent / "app_icons"
     PRESERVE_PREFIXES = ("flag_", "macos_full_access_")
     PRESERVE_EXACT = {"notch.png"}
 
@@ -387,7 +388,17 @@ def main() -> int:
                 continue
             with Image.open(io.BytesIO(raw)) as im:
                 w, h = im.size
-            rendered = render_icon(name, w, h)
+            custom_asset = app_icons_dir / name
+            if custom_asset.is_file():
+                with Image.open(custom_asset) as cim:
+                    cim = cim.convert("RGBA")
+                    if cim.size != (w, h):
+                        cim = cim.resize((w, h), Image.Resampling.LANCZOS)
+                    buf = io.BytesIO()
+                    cim.save(buf, format="PNG", optimize=True)
+                    rendered = buf.getvalue()
+            else:
+                rendered = render_icon(name, w, h)
             entries.append((name, rendered))
 
     tmp_zip = icons_zip.with_suffix(".zip.tmp")

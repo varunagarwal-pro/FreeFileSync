@@ -103,6 +103,12 @@ AboutDlg::AboutDlg(wxWindow* parent) : AboutDlgGenerated(parent)
     {
         m_bitmapAnimalBig->Hide();
 
+        if (darkAppearance)
+        {
+            m_panelDonate->SetBackgroundColour(wxColour(55, 65, 81));
+            m_panel39->SetBackgroundColour(wxColour(30, 33, 40));
+            m_staticTextDonate->SetForegroundColour(wxColour(226, 232, 240));
+        }
         m_staticTextDonate->SetLabel(L"Modern Portable Fork maintained by Varun Agarwal (@varunagarwal-pro). Based on FreeFileSync by Zenju (GPLv3 / AGPLv3).");
         setRelativeFontSize(*m_staticTextDonate, 1.10);
         m_staticTextDonate->Hide(); //temporarily! => avoid impact to dialog width

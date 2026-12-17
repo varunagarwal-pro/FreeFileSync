@@ -1,7 +1,0 @@
-Commands:
-git tag version_number
-git push origin version_number
-
-Examples:
-git tag v14.14
-git push origin v14.14

@@ -7,10 +7,15 @@
 #endif
 #include <windows.h>
 #include <dwmapi.h>
+#include <algorithm>
 #include <chrono>
+#include <cstddef>
+#include <exception>
+#include <memory>
 #include <zen/file_error.h>
 #include <zen/file_path.h>
 #include <zen/i18n.h>
+#include <zen/scope_guard.h>
 #include <zen/sys_error.h>
 
 #ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
@@ -22,12 +27,34 @@
 #ifndef DWMWCP_ROUND
 #define DWMWCP_ROUND 2
 #endif
+#ifndef FILE_ATTRIBUTE_RECALL_ON_OPEN
+#define FILE_ATTRIBUTE_RECALL_ON_OPEN 0x00040000
+#endif
+#ifndef FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+#define FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS 0x00400000
+#endif
+#ifndef FILE_FLAG_OPEN_NO_RECALL
+#define FILE_FLAG_OPEN_NO_RECALL 0x00100000
+#endif
+#ifndef IO_REPARSE_TAG_SYMLINK
+#define IO_REPARSE_TAG_SYMLINK 0xA000000CL
+#endif
+#ifndef IO_REPARSE_TAG_MOUNT_POINT
+#define IO_REPARSE_TAG_MOUNT_POINT 0xA0000003L
+#endif
 
 using namespace zen;
 using namespace fff;
 
 namespace
 {
+constexpr bool isCloudOnlyPlaceholder(DWORD attrs) noexcept
+{
+    return (attrs & (FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS |
+                     FILE_ATTRIBUTE_RECALL_ON_OPEN |
+                     FILE_ATTRIBUTE_OFFLINE)) != 0;
+}
+
 std::wstring utf8ToWide(std::string_view s)
 {
     if (s.empty())
@@ -63,6 +90,107 @@ time_t fileTimeToUnixTime(const FILETIME& ft)
     constexpr uint64_t SEC_TO_UNIX_EPOCH = 11644473600ULL;
     return static_cast<time_t>(uli.QuadPart / WINDOWS_TICK - SEC_TO_UNIX_EPOCH);
 }
+
+// Chunked no-recall copy for locally hydrated OneDrive / Cloud Filter reparse files.
+// Avoids CopyFileExW stalls on cldflt.sys reparse/metadata hooks and checks cancel on every 2 MiB chunk.
+bool copyCloudSafeStreamW(const Zstring& sourceFile,
+                          const Zstring& targetFile,
+                          const std::wstring& srcW,
+                          const std::wstring& dstW,
+                          const WIN32_FILE_ATTRIBUTE_DATA& srcFad,
+                          const IoCallback& notifyUnbufferedIO,
+                          FileCopyResult& outResult)
+{
+    HANDLE hSrc = ::CreateFileW(srcW.c_str(),
+                                GENERIC_READ,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                nullptr,
+                                OPEN_EXISTING,
+                                FILE_FLAG_SEQUENTIAL_SCAN | FILE_FLAG_OPEN_NO_RECALL,
+                                nullptr);
+    if (hSrc == INVALID_HANDLE_VALUE)
+    {
+        const DWORD err = ::GetLastError();
+        if (err == ERROR_SHARING_VIOLATION || err == ERROR_LOCK_VIOLATION)
+        {
+            if (const auto shadowSrc = ext::win32::VssSnapshotManager::instance().resolveShadowPath(srcW))
+            {
+                hSrc = ::CreateFileW(shadowSrc->c_str(),
+                                     GENERIC_READ,
+                                     FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                     nullptr,
+                                     OPEN_EXISTING,
+                                     FILE_FLAG_SEQUENTIAL_SCAN | FILE_FLAG_OPEN_NO_RECALL,
+                                     nullptr);
+            }
+        }
+        if (hSrc == INVALID_HANDLE_VALUE)
+            return false;
+    }
+    ZEN_ON_SCOPE_EXIT(::CloseHandle(hSrc));
+
+    HANDLE hDst = ::CreateFileW(dstW.c_str(),
+                                GENERIC_WRITE,
+                                FILE_SHARE_READ,
+                                nullptr,
+                                CREATE_NEW,
+                                FILE_FLAG_SEQUENTIAL_SCAN,
+                                nullptr);
+    if (hDst == INVALID_HANDLE_VALUE)
+        return false;
+
+    bool finalized = false;
+    ZEN_ON_SCOPE_EXIT(
+        ::CloseHandle(hDst);
+        if (!finalized)
+            ::DeleteFileW(dstW.c_str());
+    );
+
+    constexpr DWORD kBufSize = 2 * 1024 * 1024; // 2 MiB chunks
+    const auto buf = std::make_unique<std::byte[]>(kBufSize);
+    uint64_t totalCopied = 0;
+
+    for (;;)
+    {
+        DWORD bytesRead = 0;
+        if (!::ReadFile(hSrc, buf.get(), kBufSize, &bytesRead, nullptr))
+        {
+            const DWORD ec = ::GetLastError();
+            throw FileError(replaceCpy(_("Cannot read file %x."), L"%x", fmtPath(sourceFile)),
+                            formatSystemError("ReadFile", ec));
+        }
+        if (bytesRead == 0)
+            break;
+
+        DWORD offset = 0;
+        while (offset < bytesRead)
+        {
+            DWORD bytesWritten = 0;
+            if (!::WriteFile(hDst, buf.get() + offset, bytesRead - offset, &bytesWritten, nullptr))
+            {
+                const DWORD ec = ::GetLastError();
+                throw FileError(replaceCpy(_("Cannot write file %x."), L"%x", fmtPath(targetFile)),
+                                formatSystemError("WriteFile", ec));
+            }
+            offset += bytesWritten;
+        }
+
+        totalCopied += bytesRead;
+        if (notifyUnbufferedIO)
+            notifyUnbufferedIO(static_cast<int64_t>(bytesRead)); // may throw user cancel (X)
+    }
+
+    if (!::SetFileTime(hDst, nullptr, nullptr, &srcFad.ftLastWriteTime))
+    {
+        const DWORD ec = ::GetLastError();
+        outResult.errorModTime = FileError(L"Cannot set modification time", formatSystemError("SetFileTime", ec));
+    }
+
+    finalized = true;
+    outResult.fileSize = totalCopied;
+    outResult.sourceModTime = {.tv_sec = fileTimeToUnixTime(srcFad.ftLastWriteTime), .tv_nsec = 0};
+    return true;
+}
 } // namespace
 
 std::wstring ext::win32::toWin32LongPath(const Zstring& utf8Path)
@@ -89,12 +217,25 @@ bool ext::win32::fastCopyFileW(const Zstring& sourceFile,
     const std::wstring srcW = toWin32LongPath(sourceFile);
     const std::wstring dstW = toWin32LongPath(targetFile);
 
+    WIN32_FILE_ATTRIBUTE_DATA srcFad = {};
+    if (::GetFileAttributesExW(srcW.c_str(), GetFileExInfoStandard, &srcFad))
+    {
+        if (isCloudOnlyPlaceholder(srcFad.dwFileAttributes))
+            throw FileError(replaceCpy(_("Cannot read file %x."), L"%x", fmtPath(sourceFile)),
+                            L"OneDrive / cloud-only placeholder is not downloaded to this device. Right-click the file or folder in Explorer and choose \"Always keep on this device\" to sync it.");
+
+        // Locally hydrated OneDrive / Cloud Filter files carry FILE_ATTRIBUTE_REPARSE_POINT.
+        // Use a direct no-recall stream copy to avoid CopyFileExW stalls on cldflt.sys.
+        if ((srcFad.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+            return copyCloudSafeStreamW(sourceFile, targetFile, srcW, dstW, srcFad, notifyUnbufferedIO, outResult);
+    }
+
     struct ProgressCtx
     {
         const IoCallback* cb;
         int64_t lastReported = 0;
-        bool aborted = false;
-    } ctx{&notifyUnbufferedIO, 0, false};
+        std::exception_ptr abortException;
+    } ctx{&notifyUnbufferedIO, 0, nullptr};
 
     auto progressCb = [](LARGE_INTEGER /*totalSize*/,
                          LARGE_INTEGER totalTransferred,
@@ -117,7 +258,7 @@ bool ext::win32::fastCopyFileW(const Zstring& sourceFile,
             }
             catch (...)
             {
-                p->aborted = true;
+                p->abortException = std::current_exception();
                 return PROGRESS_CANCEL;
             }
         }
@@ -125,6 +266,9 @@ bool ext::win32::fastCopyFileW(const Zstring& sourceFile,
     };
 
     BOOL ok = ::CopyFileExW(srcW.c_str(), dstW.c_str(), progressCb, &ctx, nullptr, COPY_FILE_FAIL_IF_EXISTS);
+    if (ctx.abortException)
+        std::rethrow_exception(ctx.abortException);
+
     if (!ok)
     {
         const DWORD err = ::GetLastError();
@@ -134,6 +278,8 @@ bool ext::win32::fastCopyFileW(const Zstring& sourceFile,
             {
                 ctx.lastReported = 0;
                 ok = ::CopyFileExW(shadowSrc->c_str(), dstW.c_str(), progressCb, &ctx, nullptr, COPY_FILE_FAIL_IF_EXISTS);
+                if (ctx.abortException)
+                    std::rethrow_exception(ctx.abortException);
             }
         }
     }
@@ -196,10 +342,13 @@ void ext::win32::scanDirectoryFastW(const Zstring& dirPath,
         const Zstring itemName = wideToZstring(fd.cFileName);
         const Zstring itemPath = appendPath(dirPath, itemName);
         const bool isReparse   = (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+        const bool isSymlink   = isReparse &&
+                                 (fd.dwReserved0 == IO_REPARSE_TAG_SYMLINK ||
+                                  fd.dwReserved0 == IO_REPARSE_TAG_MOUNT_POINT);
         const bool isDir       = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
         const time_t modTime   = fileTimeToUnixTime(fd.ftLastWriteTime);
 
-        if (isReparse)
+        if (isSymlink)
         {
             AbstractFileSystem::TraverserCallback::HandleLink hl;
             {

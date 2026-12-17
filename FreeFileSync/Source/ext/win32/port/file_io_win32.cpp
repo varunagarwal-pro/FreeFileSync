@@ -67,15 +67,36 @@ void FileBase::close()
 
 namespace
 {
+#ifndef FILE_ATTRIBUTE_RECALL_ON_OPEN
+#define FILE_ATTRIBUTE_RECALL_ON_OPEN 0x00040000
+#endif
+#ifndef FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+#define FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS 0x00400000
+#endif
+#ifndef FILE_FLAG_OPEN_NO_RECALL
+#define FILE_FLAG_OPEN_NO_RECALL 0x00100000
+#endif
+
 std::pair<FileBase::FileHandle, FileStatWin32> openHandleForRead(const Zstring& filePath)
 {
     const std::wstring wPath = ffs_win32::toAlwaysExtendedWin32Path(filePath);
+
+    WIN32_FILE_ATTRIBUTE_DATA cloudFad = {};
+    if (::GetFileAttributesExW(wPath.c_str(), GetFileExInfoStandard, &cloudFad))
+    {
+        if ((cloudFad.dwFileAttributes & (FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS |
+                                          FILE_ATTRIBUTE_RECALL_ON_OPEN |
+                                          FILE_ATTRIBUTE_OFFLINE)) != 0)
+            throw FileError(replaceCpy(_("Cannot open file %x."), L"%x", fmtPath(filePath)),
+                            L"OneDrive / cloud-only placeholder is not downloaded to this device. Right-click the file or folder in Explorer and choose \"Always keep on this device\" to sync it.");
+    }
+
     HANDLE hFile = ::CreateFileW(wPath.c_str(),
                                  GENERIC_READ,
                                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                  nullptr,
                                  OPEN_EXISTING,
-                                 FILE_FLAG_SEQUENTIAL_SCAN,
+                                 FILE_FLAG_SEQUENTIAL_SCAN | FILE_FLAG_OPEN_NO_RECALL,
                                  nullptr);
 
     if (hFile == INVALID_HANDLE_VALUE)

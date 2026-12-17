@@ -56,6 +56,7 @@ def main() -> int:
         f"Bin/FreeFileSync{exe_ext}",
         f"Bin/RealTimeSync{exe_ext}",
         "Resources/Icons.zip",
+        "Resources/Animal.dat",
         "Resources/Gtk3Styles.css",
         "portable.flag",
         "SHA256SUMS.txt",

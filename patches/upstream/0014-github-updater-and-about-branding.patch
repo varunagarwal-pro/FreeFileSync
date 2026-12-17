@@ -1,8 +1,6 @@
-diff --git a/FreeFileSync/Source/ui/small_dlgs.cpp b/FreeFileSync/Source/ui/small_dlgs.cpp
-index a86c258..bf06c60 100644
 --- a/FreeFileSync/Source/ui/small_dlgs.cpp
 +++ b/FreeFileSync/Source/ui/small_dlgs.cpp
-@@ -93,7 +93,7 @@ AboutDlg::AboutDlg(wxWindow* parent) : AboutDlgGenerated(parent)
+@@ -93,7 +93,7 @@
  
      m_staticFfsTextVersion->SetLabelText(replaceCpy(_("Version: %x"), L"%x", build));
  
@@ -11,11 +9,17 @@ index a86c258..bf06c60 100644
      m_staticTextFfsVariant->SetLabelText(variantName);
  
  #ifndef wxUSE_UNICODE
-@@ -103,12 +103,11 @@ AboutDlg::AboutDlg(wxWindow* parent) : AboutDlgGenerated(parent)
+@@ -103,12 +103,17 @@
      {
          m_bitmapAnimalBig->Hide();
  
 -        setRelativeFontSize(*m_staticTextDonate, 1.20);
++        if (darkAppearance)
++        {
++            m_panelDonate->SetBackgroundColour(wxColour(55, 65, 81));
++            m_panel39->SetBackgroundColour(wxColour(30, 33, 40));
++            m_staticTextDonate->SetForegroundColour(wxColour(226, 232, 240));
++        }
 +        m_staticTextDonate->SetLabel(L"Modern Portable Fork maintained by Varun Agarwal (@varunagarwal-pro). Based on FreeFileSync by Zenju (GPLv3 / AGPLv3).");
 +        setRelativeFontSize(*m_staticTextDonate, 1.10);
          m_staticTextDonate->Hide(); //temporarily! => avoid impact to dialog width
@@ -27,8 +31,6 @@ index a86c258..bf06c60 100644
          m_buttonShowSupporterDetails->Hide();
          m_buttonDonate2->Hide();
      }
-diff --git a/FreeFileSync/Source/ui/version_check.cpp b/FreeFileSync/Source/ui/version_check.cpp
-index c8b44d8..4d2a1e9 100644
 --- a/FreeFileSync/Source/ui/version_check.cpp
 +++ b/FreeFileSync/Source/ui/version_check.cpp
 @@ -16,6 +16,7 @@
@@ -39,7 +41,7 @@ index c8b44d8..4d2a1e9 100644
  
      #include <zen/symlink_target.h>
      #include <zen/build_info.h>
-@@ -31,7 +32,7 @@ using namespace fff;
+@@ -31,7 +32,7 @@
  
  namespace
  {
@@ -48,7 +50,7 @@ index c8b44d8..4d2a1e9 100644
  
  
  time_t getVersionCheckCurrentTime()
-@@ -43,7 +44,7 @@ time_t getVersionCheckCurrentTime()
+@@ -43,7 +44,7 @@
  
  void openBrowserForDownload(wxWindow* parent)
  {
@@ -57,7 +59,7 @@ index c8b44d8..4d2a1e9 100644
  }
  }
  
-@@ -135,13 +136,7 @@ std::vector<std::pair<std::string, std::string>> geHttpPostParameters() //throw
+@@ -135,13 +136,7 @@
  
  void showUpdateAvailableDialog(wxWindow* parent, const std::string& onlineVersion)
  {
@@ -72,7 +74,7 @@ index c8b44d8..4d2a1e9 100644
  
  
      switch (showConfirmationDialog(parent, DialogInfoType::info, PopupDialogCfg().
-@@ -159,20 +154,9 @@ void showUpdateAvailableDialog(wxWindow* parent, const std::string& onlineVersio
+@@ -159,20 +154,9 @@
  }
  
  
@@ -95,7 +97,7 @@ index c8b44d8..4d2a1e9 100644
  }
  
  
-@@ -245,7 +229,7 @@ void fff::checkForUpdateNow(wxWindow& parent, std::string& lastOnlineVersion)
+@@ -245,7 +229,7 @@
          else
              switch (showConfirmationDialog(&parent, DialogInfoType::error, PopupDialogCfg().
                                             setTitle(_("Check for Software Updates")).
