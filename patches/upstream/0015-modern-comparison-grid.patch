@@ -1,17 +1,16 @@
 diff --git a/FreeFileSync/Source/ui/file_grid.cpp b/FreeFileSync/Source/ui/file_grid.cpp
-index 268bf97..bcd9021 100644
+index 268bf97..bd2ec79 100644
 --- a/FreeFileSync/Source/ui/file_grid.cpp
 +++ b/FreeFileSync/Source/ui/file_grid.cpp
-@@ -17,6 +17,8 @@
+@@ -17,6 +17,7 @@
  #include <wx+/image_resources.h>
  #include <wx+/std_button_layout.h>
  #include "../base/file_hierarchy.h"
 +#include "../ext/ui_modernizer.h"
-+#include <zen/time.h>
  
  using namespace zen;
  using namespace fff;
-@@ -34,33 +36,170 @@ namespace
+@@ -34,33 +35,87 @@ namespace
  //let's NOT create wxWidgets objects statically:
  wxColor getColorSyncBlue(bool faint)
  {
@@ -32,32 +31,29 @@ index 268bf97..bcd9021 100644
      if (faint)
 -        return {0xf1, 0xff, 0xed}; //faint green
 +        return dark ? wxColor{0x14, 0x2d, 0x1f} /*deep forest-olive tint*/ : wxColor{0xe9, 0xf8, 0xee};
- 
--    return wxSystemSettings::GetAppearance().IsDark() ? wxColor{0x6c, 0xfb, 0x53} /*medium green*/ :
--           wxColor{0xc4, 0xff, 0xb9} /*light green*/;
++
 +    return dark ? wxColor{0x1b, 0x4d, 0x32} /*calm emerald*/ :
 +           wxColor{0xc2, 0xef, 0xd1} /*soft emerald*/;
- }
- 
--wxColor getColorConflictBackground (bool faint) { if (faint) return {0xfe, 0xfe, 0xda}; return {247, 252,  62}; } //yellow
--wxColor getColorDifferentBackground(bool faint) { if (faint) return {0xff, 0xed, 0xee}; return {255, 185, 187}; } //red
++}
++
 +wxColor getColorSyncDelete()
 +{
 +    return ext::ui_modernizer::isDarkTheme() ? wxColor{0x4a, 0x1e, 0x24} /*muted crimson*/ :
 +           wxColor{0xfc, 0xd4, 0xd6} /*soft crimson*/;
 +}
  
--wxColor getColorSymlinkBackground() { return {238, 201, 0}; } //orange
+-    return wxSystemSettings::GetAppearance().IsDark() ? wxColor{0x6c, 0xfb, 0x53} /*medium green*/ :
+-           wxColor{0xc4, 0xff, 0xb9} /*light green*/;
 +wxColor getColorConflictBackground(bool faint)
 +{
 +    const bool dark = ext::ui_modernizer::isDarkTheme();
 +    if (faint)
 +        return dark ? wxColor{0x36, 0x2a, 0x12} /*warm dark amber tint*/ : wxColor{0xfe, 0xf6, 0xdb};
 +    return dark ? wxColor{0x57, 0x41, 0x15} : wxColor{0xfd, 0xe8, 0x9b};
-+}
+ }
  
--wxColor getColorInactiveBack() { return wxSystemSettings::GetAppearance().IsDark() ? 0x6c6c6c /*medium grey*/ : 0xe4e4e4 /*light grey*/; }
--wxColor getColorInactiveText() { return wxSystemSettings::GetAppearance().IsDark() ? 0xffffff /*white*/       : 0x404040 /*dark grey*/; }
+-wxColor getColorConflictBackground (bool faint) { if (faint) return {0xfe, 0xfe, 0xda}; return {247, 252,  62}; } //yellow
+-wxColor getColorDifferentBackground(bool faint) { if (faint) return {0xff, 0xed, 0xee}; return {255, 185, 187}; } //red
 +wxColor getColorDifferentBackground(bool faint)
 +{
 +    const bool dark = ext::ui_modernizer::isDarkTheme();
@@ -65,12 +61,15 @@ index 268bf97..bcd9021 100644
 +        return dark ? wxColor{0x36, 0x1c, 0x20} /*muted rose tint*/ : wxColor{0xfc, 0xe8, 0xea};
 +    return dark ? wxColor{0x57, 0x21, 0x28} : wxColor{0xf9, 0xc3, 0xc7};
 +}
-+
+ 
+-wxColor getColorSymlinkBackground() { return {238, 201, 0}; } //orange
 +wxColor getColorSymlinkBackground()
 +{
 +    return ext::ui_modernizer::isDarkTheme() ? wxColor{0x47, 0x38, 0x14} : wxColor{0xfc, 0xe6, 0x9c};
 +}
-+
+ 
+-wxColor getColorInactiveBack() { return wxSystemSettings::GetAppearance().IsDark() ? 0x6c6c6c /*medium grey*/ : 0xe4e4e4 /*light grey*/; }
+-wxColor getColorInactiveText() { return wxSystemSettings::GetAppearance().IsDark() ? 0xffffff /*white*/       : 0x404040 /*dark grey*/; }
 +wxColor getColorInactiveBack()
 +{
 +    return ext::ui_modernizer::isDarkTheme() ? wxColor{0x28, 0x2d, 0x38} : wxColor{0xe8, 0xec, 0xf2};
@@ -88,114 +87,31 @@ index 268bf97..bcd9021 100644
 +    return ext::ui_modernizer::getBorderColor();
 +}
 +
-+std::wstring formatCompactIsoTime(time_t utcTime)
++ext::ui_modernizer::ActionBadgeKind toActionBadgeKind(SyncOperation so)
 +{
-+    if (const TimeComp loc = getLocalTime(utcTime); loc != TimeComp())
-+    {
-+        const std::wstring iso = utfTo<std::wstring>(formatTime(Zstr("%Y-%m-%d %H:%M:%S"), loc));
-+        if (!iso.empty())
-+            return iso;
-+    }
-+    return formatUtcToLocalTime(utcTime);
-+}
-+
-+void drawCompactActionBadge(wxDC& dc, const wxRect& rect, SyncOperation so, bool active, bool enabled, int alignment)
-+{
-+    const bool dark = ext::ui_modernizer::isDarkTheme();
-+
-+    wxString glyph;
-+    wxColor borderCol;
-+    wxColor fillCol;
-+    wxColor glyphCol;
-+    bool drawPill = true;
-+
 +    switch (so)
 +    {
 +        case SO_CREATE_RIGHT:
 +        case SO_OVERWRITE_RIGHT:
 +        case SO_MOVE_RIGHT_TO:
-+        case SO_RENAME_RIGHT:
-+            glyph     = wxT("→"); // ->
-+            borderCol = dark ? wxColor{0x2e, 0x9e, 0x61} : wxColor{0x18, 0x7e, 0x48};
-+            fillCol   = dark ? wxColor{0x15, 0x3b, 0x27} : wxColor{0xd9, 0xf5, 0xe4};
-+            glyphCol  = dark ? wxColor{0x5e, 0xe2, 0x98} : wxColor{0x0f, 0x63, 0x37};
-+            break;
-+
++        case SO_RENAME_RIGHT:        return ext::ui_modernizer::ActionBadgeKind::toRight;
 +        case SO_CREATE_LEFT:
 +        case SO_OVERWRITE_LEFT:
 +        case SO_MOVE_LEFT_TO:
-+        case SO_RENAME_LEFT:
-+            glyph     = wxT("←"); // <-
-+            borderCol = dark ? wxColor{0x3b, 0x82, 0xf6} : wxColor{0x19, 0x62, 0xc2};
-+            fillCol   = dark ? wxColor{0x17, 0x2e, 0x52} : wxColor{0xdc, 0xeb, 0xff};
-+            glyphCol  = dark ? wxColor{0x7b, 0xb2, 0xff} : wxColor{0x12, 0x4c, 0x9c};
-+            break;
-+
++        case SO_RENAME_LEFT:         return ext::ui_modernizer::ActionBadgeKind::toLeft;
 +        case SO_DELETE_LEFT:
 +        case SO_DELETE_RIGHT:
 +        case SO_MOVE_LEFT_FROM:
-+        case SO_MOVE_RIGHT_FROM:
-+            glyph     = wxT("−"); // minus
-+            borderCol = dark ? wxColor{0xe0, 0x55, 0x61} : wxColor{0xc4, 0x2b, 0x39};
-+            fillCol   = dark ? wxColor{0x42, 0x1a, 0x20} : wxColor{0xfd, 0xde, 0xe1};
-+            glyphCol  = dark ? wxColor{0xff, 0x85, 0x8f} : wxColor{0xa6, 0x1e, 0x2a};
-+            break;
-+
-+        case SO_UNRESOLVED_CONFLICT:
-+            glyph     = wxT("⚠"); // warning
-+            borderCol = dark ? wxColor{0xd9, 0x9b, 0x26} : wxColor{0xb8, 0x78, 0x08};
-+            fillCol   = dark ? wxColor{0x3f, 0x2f, 0x11} : wxColor{0xfe, 0xf1, 0xc7};
-+            glyphCol  = dark ? wxColor{0xf6, 0xc3, 0x44} : wxColor{0x8f, 0x5b, 0x00};
-+            break;
-+
-+        case SO_EQUAL:
-+            glyph    = wxT("=");
-+            glyphCol = ext::ui_modernizer::getTextMuted();
-+            drawPill = false;
-+            break;
-+
-+        case SO_DO_NOTHING:
-+            glyph    = wxT("—"); // em-dash
-+            glyphCol = ext::ui_modernizer::getTextMuted();
-+            drawPill = false;
-+            break;
++        case SO_MOVE_RIGHT_FROM:     return ext::ui_modernizer::ActionBadgeKind::remove;
++        case SO_UNRESOLVED_CONFLICT: return ext::ui_modernizer::ActionBadgeKind::conflict;
++        case SO_EQUAL:               return ext::ui_modernizer::ActionBadgeKind::equal;
++        case SO_DO_NOTHING:          return ext::ui_modernizer::ActionBadgeKind::none;
 +    }
-+
-+    if (!active || !enabled)
-+    {
-+        const wxColor muted = ext::ui_modernizer::getTextMuted();
-+        borderCol = muted;
-+        fillCol   = ext::ui_modernizer::getSurfaceSubtle();
-+        glyphCol  = muted;
-+    }
-+
-+    const int pillW = std::min(rect.width - dipToWxsize(4), dipToWxsize(26));
-+    const int pillH = std::min(rect.height - dipToWxsize(4), dipToWxsize(18));
-+    if (pillW <= 4 || pillH <= 4)
-+        return;
-+
-+    int px = rect.x + (rect.width - pillW) / 2;
-+    if ((alignment & wxALIGN_LEFT) && !(alignment & wxALIGN_CENTER_HORIZONTAL))
-+        px = rect.x + dipToWxsize(2);
-+    else if ((alignment & wxALIGN_RIGHT) && !(alignment & wxALIGN_CENTER_HORIZONTAL))
-+        px = rect.x + rect.width - pillW - dipToWxsize(2);
-+    const int py = rect.y + (rect.height - pillH) / 2;
-+
-+    if (drawPill)
-+    {
-+        wxDCPenChanger   pen(dc, wxPen(borderCol, dipToWxsize(1)));
-+        wxDCBrushChanger brush(dc, wxBrush(fillCol));
-+        dc.DrawRoundedRectangle(px, py, pillW, pillH, dipToWxsize(4));
-+    }
-+
-+    wxDCFontChanger       font(dc, dc.GetFont().Bold());
-+    wxDCTextColourChanger txtCol(dc, glyphCol);
-+    const wxSize ext = dc.GetTextExtent(glyph);
-+    dc.DrawText(glyph, px + (pillW - ext.x) / 2, py + (pillH - ext.y) / 2);
++    return ext::ui_modernizer::ActionBadgeKind::none;
  }
  
  const int FILE_GRID_GAP_SIZE_DIP = 2;
-@@ -80,18 +219,7 @@ const int FILE_GRID_GAP_SIZE_WIDE_DIP = 6;
+@@ -80,18 +135,7 @@ const int FILE_GRID_GAP_SIZE_WIDE_DIP = 6;
  //accessibility, support high-contrast schemes => work with user-defined background color!
  wxColor getGridAlternateBackgroundColor()
  {
@@ -215,7 +131,7 @@ index 268bf97..bcd9021 100644
  }
  
  
-@@ -131,20 +259,22 @@ wxColor getBackGroundColorSyncAction(SyncOperation so)
+@@ -131,20 +175,22 @@ wxColor getBackGroundColorSyncAction(SyncOperation so)
      switch (so)
      {
          case SO_CREATE_LEFT:
@@ -246,7 +162,7 @@ index 268bf97..bcd9021 100644
  
          case SO_DO_NOTHING:
              return getColorInactiveBack();
-@@ -393,17 +523,14 @@ public:
+@@ -393,17 +439,14 @@ public:
      }
  
      //improve readability (while lacking cell borders)
@@ -266,7 +182,7 @@ index 268bf97..bcd9021 100644
      Grid& grid_;
      SharedRef<SharedComponents> sharedComp_;
  };
-@@ -538,16 +665,30 @@ private:
+@@ -538,16 +581,30 @@ private:
                          break;
  
                      case ColumnTypeRim::size:
@@ -297,12 +213,12 @@ index 268bf97..bcd9021 100644
                          visitFSObject(*fsObj, [](const FolderPair& folder) {},
 -                                      [&](const FilePair&       file) { value = formatUtcToLocalTime(file   .getLastWriteTime<side>()); },
 -                                      [&](const SymlinkPair& symlink) { value = formatUtcToLocalTime(symlink.getLastWriteTime<side>()); });
-+                                      [&](const FilePair&       file) { value = formatCompactIsoTime(file   .getLastWriteTime<side>()); },
-+                                      [&](const SymlinkPair& symlink) { value = formatCompactIsoTime(symlink.getLastWriteTime<side>()); });
++                                      [&](const FilePair&       file) { value = ext::ui_modernizer::formatCompactIsoTime(file   .getLastWriteTime<side>()); },
++                                      [&](const SymlinkPair& symlink) { value = ext::ui_modernizer::formatCompactIsoTime(symlink.getLastWriteTime<side>()); });
                          break;
  
                      case ColumnTypeRim::extension:
-@@ -569,17 +710,56 @@ private:
+@@ -569,17 +626,56 @@ private:
  
              const wxColor backCol = [&]
              {
@@ -367,7 +283,7 @@ index 268bf97..bcd9021 100644
          }
          else
              GridData::renderRowBackgound(dc, rect, row, true /*enabled*/, true /*selected*/, rowHover);
-@@ -844,10 +1024,12 @@ private:
+@@ -844,10 +940,12 @@ private:
              else if (!pdi.fsObj->isEmpty<side>())
                  switch (getObjectDisplayType(*pdi.fsObj))
                  {
@@ -382,7 +298,7 @@ index 268bf97..bcd9021 100644
  
              switch (static_cast<ColumnTypeRim>(colType))
              {
-@@ -860,20 +1042,22 @@ private:
+@@ -860,20 +958,22 @@ private:
                                  if (const auto& [cudAction, cudSide] = getCudAction(syncOp);
                                      cudAction != CudAction::noChange && side == cudSide)
                                  {
@@ -419,7 +335,7 @@ index 268bf97..bcd9021 100644
                                  }
                      };
  
-@@ -1094,7 +1278,11 @@ private:
+@@ -1094,7 +1194,11 @@ private:
                                  drawRectangleBorder(dc, rectGroupNameBack, mouseHighlightColor_, dipToWxsize(1));
  
                              if (!pdi.folderGroupObj->isEmpty<side>())
@@ -432,7 +348,7 @@ index 268bf97..bcd9021 100644
                          }
                      }
  
-@@ -1108,7 +1296,33 @@ private:
+@@ -1108,7 +1212,33 @@ private:
                      drawRectangleBorder(dc, rectBorder, borderCol, dipToWxsize(1), wxBOTTOM);
                      //-------------------------------------------------------------------------
  
@@ -467,7 +383,7 @@ index 268bf97..bcd9021 100644
                      {
                          //draw group/items separation line
                          if (rectGroup.width > 0)
-@@ -1144,6 +1358,31 @@ private:
+@@ -1144,6 +1274,31 @@ private:
  
                          if (!pdi.fsObj->isEmpty<side>())
                              drawCellText(dc, rectGroupItems, itemName, wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, &getTextExtentBuffered(dc, itemName));
@@ -499,7 +415,7 @@ index 268bf97..bcd9021 100644
                      }
  
                      //if not done yet:
-@@ -1159,17 +1398,25 @@ private:
+@@ -1159,17 +1314,25 @@ private:
  
                      wxRect rectTmp = rect;
  
@@ -527,7 +443,7 @@ index 268bf97..bcd9021 100644
                          //macOS: wxALIGN_RIGHT also helps mitigate NSDateFormatter not zero-padding dates!
                      }
                  }
-@@ -1467,15 +1714,14 @@ private:
+@@ -1467,15 +1630,14 @@ private:
              const wxColor backCol = [&]
              {
                  if (!pdi.fsObj)
@@ -546,7 +462,7 @@ index 268bf97..bcd9021 100644
          }
          else
              GridData::renderRowBackgound(dc, rect, row, true /*enabled*/, true /*selected*/, rowHover);
-@@ -1561,35 +1807,26 @@ private:
+@@ -1561,35 +1723,26 @@ private:
  
                  case ColumnTypeCenter::action:
                  {
@@ -570,28 +486,28 @@ index 268bf97..bcd9021 100644
                      {
                          case HoverAreaCenter::dirLeft:
 -                            drawIcon(getSyncOpImage(pdi.fsObj->testSyncOperation(SyncDirection::left)), wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL);
-+                            drawCompactActionBadge(dc, rect, pdi.fsObj->testSyncOperation(SyncDirection::left), isActiveObj, enabled, wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL);
++                            ext::ui_modernizer::drawCompactActionBadge(dc, rect, toActionBadgeKind(pdi.fsObj->testSyncOperation(SyncDirection::left)), isActiveObj, enabled, wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL);
                              break;
                          case HoverAreaCenter::dirNone:
 -                            drawIcon(getSyncOpImage(pdi.fsObj->testSyncOperation(SyncDirection::none)), wxALIGN_CENTER);
-+                            drawCompactActionBadge(dc, rect, pdi.fsObj->testSyncOperation(SyncDirection::none), isActiveObj, enabled, wxALIGN_CENTER);
++                            ext::ui_modernizer::drawCompactActionBadge(dc, rect, toActionBadgeKind(pdi.fsObj->testSyncOperation(SyncDirection::none)), isActiveObj, enabled, wxALIGN_CENTER);
                              break;
                          case HoverAreaCenter::dirRight:
 -                            drawIcon(getSyncOpImage(pdi.fsObj->testSyncOperation(SyncDirection::right)), wxALIGN_RIGHT | wxALIGN_CENTER_VERTICAL);
-+                            drawCompactActionBadge(dc, rect, pdi.fsObj->testSyncOperation(SyncDirection::right), isActiveObj, enabled, wxALIGN_RIGHT | wxALIGN_CENTER_VERTICAL);
++                            ext::ui_modernizer::drawCompactActionBadge(dc, rect, toActionBadgeKind(pdi.fsObj->testSyncOperation(SyncDirection::right)), isActiveObj, enabled, wxALIGN_RIGHT | wxALIGN_CENTER_VERTICAL);
                              break;
                          case HoverAreaCenter::checkbox:
 -                            if (getViewType() == GridViewType::action)
 -                                drawIcon(getSyncOpImage(pdi.fsObj->getSyncOperation()), wxALIGN_CENTER);
 +                            if (isActionView)
-+                                drawCompactActionBadge(dc, rect, pdi.fsObj->getSyncOperation(), isActiveObj, enabled, wxALIGN_CENTER);
++                                ext::ui_modernizer::drawCompactActionBadge(dc, rect, toActionBadgeKind(pdi.fsObj->getSyncOperation()), isActiveObj, enabled, wxALIGN_CENTER);
                              else if (pdi.fsObj->getSyncOperation() != SO_EQUAL) //don't show = in both middle columns
 -                                drawIcon(greyScale(getSyncOpImage(pdi.fsObj->getSyncOperation())), wxALIGN_CENTER);
-+                                drawCompactActionBadge(dc, rect, pdi.fsObj->getSyncOperation(), false /*muted in diff view*/, enabled, wxALIGN_CENTER);
++                                ext::ui_modernizer::drawCompactActionBadge(dc, rect, toActionBadgeKind(pdi.fsObj->getSyncOperation()), false /*muted in diff view*/, enabled, wxALIGN_CENTER);
                              break;
                      }
                  }
-@@ -1884,24 +2121,15 @@ private:
+@@ -1884,24 +2037,15 @@ private:
          event.Skip();
      }
  
@@ -977,23 +893,22 @@ index ddaf6c6..ad11a82 100644
      /*             /|\
                      | (applyFilterBy...)      */
 diff --git a/FreeFileSync/Source/ui/main_dlg.cpp b/FreeFileSync/Source/ui/main_dlg.cpp
-index 3d2582c..c44bb30 100644
+index 3d2582c..fa280c2 100644
 --- a/FreeFileSync/Source/ui/main_dlg.cpp
 +++ b/FreeFileSync/Source/ui/main_dlg.cpp
-@@ -43,6 +43,12 @@
+@@ -43,6 +43,11 @@
  #include "../afs/concrete.h"
  #include "../afs/native.h"
  #include "../base/comparison.h"
 +#include "../ext/ui_modernizer.h"
 +#include "../ext/portable_paths.h"
-+#include <wx/dcmemory.h>
 +#include <wx/filename.h>
 +#include <wx/stdpaths.h>
 +#include <wx/utils.h>
  #include "../base/algorithm.h"
  #include "../base/lock_holder.h"
  #include "../base/icon_loader.h"
-@@ -60,7 +66,7 @@ namespace
+@@ -60,7 +65,7 @@ namespace
  const size_t EXT_APP_MASS_INVOKE_THRESHOLD = 10; //more is likely a user mistake (Explorer uses limit of 15)
  const size_t EXT_APP_MAX_TOTAL_WAIT_TIME_MS = 1000;
  
@@ -1002,7 +917,7 @@ index 3d2582c..c44bb30 100644
  constexpr std::chrono::milliseconds LAST_USED_CFG_EXISTENCE_CHECK_TIME_MAX(500);
  constexpr std::chrono::milliseconds FILE_GRID_POST_UPDATE_DELAY(400);
  
-@@ -94,12 +100,44 @@ bool containsFileItemMacro(const Zstring& commandLinePhrase)
+@@ -94,12 +99,12 @@ bool containsFileItemMacro(const Zstring& commandLinePhrase)
  }
  
  //let's NOT create wxWidgets objects statically:
@@ -1017,42 +932,10 @@ index 3d2582c..c44bb30 100644
 +wxColor getColorAuiPanelCaptionText()         { return ext::ui_modernizer::isDarkTheme() ? wxColor{0xc4, 0xcc, 0xdc} : wxColor{0x2b, 0x34, 0x45}; }
 +wxColor getColorAuiPanelCaptionBack()         { return ext::ui_modernizer::isDarkTheme() ? wxColor{0x21, 0x26, 0x32} : wxColor{0xe5, 0xeb, 0xf3}; }
 +wxColor getColorAuiPanelCaptionBackGradient() { return ext::ui_modernizer::isDarkTheme() ? wxColor{0x1b, 0x20, 0x2a} : wxColor{0xdc, 0xe4, 0xef}; }
-+
-+wxImage generateFilterPillImage(const wxString& label, int itemCount, const wxFont& baseFont, const wxColor& accentCol, bool pressed)
-+{
-+    const bool dark = ext::ui_modernizer::isDarkTheme();
-+    const wxColor fillCol   = pressed ? accentCol : ext::ui_modernizer::getSurfaceSubtle();
-+    const wxColor borderCol = pressed ? accentCol : ext::ui_modernizer::getBorderColor();
-+    const wxColor textCol   = pressed
-+        ? (relativeLuminance(fillCol) < 0.45 ? wxColor{0xff, 0xff, 0xff} : wxColor{0x12, 0x16, 0x1f})
-+        : ext::ui_modernizer::getTextMuted();
-+
-+    const wxColor chipBg = pressed
-+        ? (dark ? wxColor{0x0f, 0x13, 0x1a} : wxColor{0xff, 0xff, 0xff})
-+        : ext::ui_modernizer::getSurfaceCanvas();
-+    const wxColor chipFg = pressed
-+        ? (dark ? wxColor{0xf0, 0xf4, 0xfc} : wxColor{0x16, 0x1b, 0x26})
-+        : ext::ui_modernizer::getTextMuted();
-+
-+    wxImage imgLabel = createImageFromText(label, pressed ? baseFont.Bold() : baseFont, textCol);
-+    wxImage imgCount = createImageFromText(formatNumber(itemCount), baseFont.Bold(), chipFg);
-+    if (!imgLabel.IsOk() || !imgCount.IsOk())
-+        return rectangleImage({dipToScreen(48), dipToScreen(22)}, fillCol, borderCol, dipToScreen(1));
-+
-+    const wxSize chipSz = imgCount.GetSize() + wxSize(dipToScreen(10), dipToScreen(4));
-+    wxImage imgChip = layOver(rectangleImage(chipSz, chipBg), imgCount, wxALIGN_CENTER);
-+
-+    wxImage imgContent = stackImages(imgLabel, imgChip, ImageStackLayout::horizontal, ImageStackAlignment::center, dipToScreen(6));
-+    const wxSize pillSz(imgContent.GetWidth() + dipToScreen(16),
-+                        std::max(imgContent.GetHeight() + dipToScreen(8), dipToScreen(24)));
-+
-+    wxImage imgPill = rectangleImage(pillSz, fillCol, borderCol, dipToScreen(1));
-+    return layOver(imgPill, imgContent, wxALIGN_CENTER);
-+}
  
  wxColor getColorFlashStatusInfo()
  {
-@@ -682,9 +720,9 @@ MainDialog::MainDialog(const FfsGuiConfig& guiCfg, const std::vector<Zstring>& c
+@@ -682,9 +687,9 @@ MainDialog::MainDialog(const FfsGuiConfig& guiCfg, const std::vector<Zstring>& c
      m_splitterMain->setupWindows(m_gridMainL, m_gridMainC, m_gridMainR);
  
  
@@ -1065,7 +948,7 @@ index 3d2582c..c44bb30 100644
  
      SetIcons(getFfsIcon()); //set application icon
  
-@@ -827,6 +865,86 @@ MainDialog::MainDialog(const FfsGuiConfig& guiCfg, const std::vector<Zstring>& c
+@@ -827,6 +832,86 @@ MainDialog::MainDialog(const FfsGuiConfig& guiCfg, const std::vector<Zstring>& c
      auiMgr_.AddPane(m_panelCenter,
                      wxAuiPaneInfo().Name(L"CenterPanel").CenterPane().PaneBorder(false));
  
@@ -1152,7 +1035,7 @@ index 3d2582c..c44bb30 100644
      //set comparison button label tentatively for m_panelTopButtons to receive final height:
      updateTopButton(*m_buttonCompare, loadImage("compare"), getVariantName(CompareVariant::timeSize), "cmp_time", nullptr /*extraIconName*/, wxNullColour);
      m_panelTopButtons->GetSizer()->SetSizeHints(m_panelTopButtons); //~=Fit() + SetMinSize()
-@@ -2917,6 +3035,18 @@ void MainDialog::onGridContextRim(const std::vector<FileSystemObject*>& selectio
+@@ -2917,6 +3002,18 @@ void MainDialog::onGridContextRim(const std::vector<FileSystemObject*>& selectio
  
      menu.addItem(_("&Delete") + L"\t(Shift+)Del", [&] { deleteSelectedFiles(selectionL, selectionR, true /*moveToRecycler*/); }, imgTrashSmall_, itemsSelected > 0);
  
@@ -1171,7 +1054,7 @@ index 3d2582c..c44bb30 100644
      menu.popup(leftSide ? *m_gridMainL : *m_gridMainR, mousePos);
  }
  
-@@ -5523,7 +5653,7 @@ void MainDialog::swapSides()
+@@ -5523,7 +5620,7 @@ void MainDialog::swapSides()
  
  void MainDialog::updateGridViewData()
  {
@@ -1180,7 +1063,7 @@ index 3d2582c..c44bb30 100644
      {
          const bool show = itemCount > 0;
          if (show)
-@@ -5534,28 +5664,9 @@ void MainDialog::updateGridViewData()
+@@ -5534,28 +5631,9 @@ void MainDialog::updateGridViewData()
              {
                  itemCountDrawn = itemCount;
  
@@ -1206,13 +1089,13 @@ index 3d2582c..c44bb30 100644
 -
 -                btn.init(mirrorIfRtl(layOver(generatePressedButtonBack(maxSize), imgButtonPressed)),
 -                         mirrorIfRtl(imgButtonReleased), 0 /*pad*/);
-+                const wxImage imgPressed  = generateFilterPillImage(label, itemCount, btn.GetFont(), accentCol, true  /*pressed*/);
-+                const wxImage imgReleased = generateFilterPillImage(label, itemCount, btn.GetFont(), accentCol, false /*pressed*/);
++                const wxImage imgPressed  = ext::ui_modernizer::generateFilterPillImage(label, itemCount, btn.GetFont(), accentCol, true  /*pressed*/);
++                const wxImage imgReleased = ext::ui_modernizer::generateFilterPillImage(label, itemCount, btn.GetFont(), accentCol, false /*pressed*/);
 +                btn.init(imgPressed, imgReleased, 0 /*pad*/);
              }
          }
  
-@@ -5563,6 +5674,13 @@ void MainDialog::updateGridViewData()
+@@ -5563,6 +5641,13 @@ void MainDialog::updateGridViewData()
              btn.Show(show);
      };
  
@@ -1226,7 +1109,7 @@ index 3d2582c..c44bb30 100644
      FileView::FileStats fileStatsLeft;
      FileView::FileStats fileStatsRight;
  
-@@ -5581,18 +5699,18 @@ void MainDialog::updateGridViewData()
+@@ -5581,18 +5666,18 @@ void MainDialog::updateGridViewData()
          fileStatsLeft  = viewStats.fileStatsLeft;
          fileStatsRight = viewStats.fileStatsRight;
  
@@ -1256,7 +1139,7 @@ index 3d2582c..c44bb30 100644
  
          m_bpButtonShowLeftOnly  ->Hide();
          m_bpButtonShowRightOnly ->Hide();
-@@ -5613,10 +5731,10 @@ void MainDialog::updateGridViewData()
+@@ -5613,10 +5698,10 @@ void MainDialog::updateGridViewData()
          fileStatsLeft  = viewStats.fileStatsLeft;
          fileStatsRight = viewStats.fileStatsRight;
  
@@ -1271,7 +1154,7 @@ index 3d2582c..c44bb30 100644
  
          m_bpButtonShowCreateLeft ->Hide();
          m_bpButtonShowCreateRight->Hide();
-@@ -5626,11 +5744,11 @@ void MainDialog::updateGridViewData()
+@@ -5626,11 +5711,11 @@ void MainDialog::updateGridViewData()
          m_bpButtonShowUpdateRight->Hide();
          m_bpButtonShowDoNothing  ->Hide();
  

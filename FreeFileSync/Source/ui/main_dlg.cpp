@@ -45,7 +45,6 @@
 #include "../base/comparison.h"
 #include "../ext/ui_modernizer.h"
 #include "../ext/portable_paths.h"
-#include <wx/dcmemory.h>
 #include <wx/filename.h>
 #include <wx/stdpaths.h>
 #include <wx/utils.h>
@@ -106,38 +105,6 @@ wxColor getColorHighlightSyncButton   () { return ext::ui_modernizer::isDarkThem
 wxColor getColorAuiPanelCaptionText()         { return ext::ui_modernizer::isDarkTheme() ? wxColor{0xc4, 0xcc, 0xdc} : wxColor{0x2b, 0x34, 0x45}; }
 wxColor getColorAuiPanelCaptionBack()         { return ext::ui_modernizer::isDarkTheme() ? wxColor{0x21, 0x26, 0x32} : wxColor{0xe5, 0xeb, 0xf3}; }
 wxColor getColorAuiPanelCaptionBackGradient() { return ext::ui_modernizer::isDarkTheme() ? wxColor{0x1b, 0x20, 0x2a} : wxColor{0xdc, 0xe4, 0xef}; }
-
-wxImage generateFilterPillImage(const wxString& label, int itemCount, const wxFont& baseFont, const wxColor& accentCol, bool pressed)
-{
-    const bool dark = ext::ui_modernizer::isDarkTheme();
-    const wxColor fillCol   = pressed ? accentCol : ext::ui_modernizer::getSurfaceSubtle();
-    const wxColor borderCol = pressed ? accentCol : ext::ui_modernizer::getBorderColor();
-    const wxColor textCol   = pressed
-        ? (relativeLuminance(fillCol) < 0.45 ? wxColor{0xff, 0xff, 0xff} : wxColor{0x12, 0x16, 0x1f})
-        : ext::ui_modernizer::getTextMuted();
-
-    const wxColor chipBg = pressed
-        ? (dark ? wxColor{0x0f, 0x13, 0x1a} : wxColor{0xff, 0xff, 0xff})
-        : ext::ui_modernizer::getSurfaceCanvas();
-    const wxColor chipFg = pressed
-        ? (dark ? wxColor{0xf0, 0xf4, 0xfc} : wxColor{0x16, 0x1b, 0x26})
-        : ext::ui_modernizer::getTextMuted();
-
-    wxImage imgLabel = createImageFromText(label, pressed ? baseFont.Bold() : baseFont, textCol);
-    wxImage imgCount = createImageFromText(formatNumber(itemCount), baseFont.Bold(), chipFg);
-    if (!imgLabel.IsOk() || !imgCount.IsOk())
-        return rectangleImage({dipToScreen(48), dipToScreen(22)}, fillCol, borderCol, dipToScreen(1));
-
-    const wxSize chipSz = imgCount.GetSize() + wxSize(dipToScreen(10), dipToScreen(4));
-    wxImage imgChip = layOver(rectangleImage(chipSz, chipBg), imgCount, wxALIGN_CENTER);
-
-    wxImage imgContent = stackImages(imgLabel, imgChip, ImageStackLayout::horizontal, ImageStackAlignment::center, dipToScreen(6));
-    const wxSize pillSz(imgContent.GetWidth() + dipToScreen(16),
-                        std::max(imgContent.GetHeight() + dipToScreen(8), dipToScreen(24)));
-
-    wxImage imgPill = rectangleImage(pillSz, fillCol, borderCol, dipToScreen(1));
-    return layOver(imgPill, imgContent, wxALIGN_CENTER);
-}
 
 wxColor getColorFlashStatusInfo()
 {
@@ -5664,8 +5631,8 @@ void MainDialog::updateGridViewData()
             {
                 itemCountDrawn = itemCount;
 
-                const wxImage imgPressed  = generateFilterPillImage(label, itemCount, btn.GetFont(), accentCol, true  /*pressed*/);
-                const wxImage imgReleased = generateFilterPillImage(label, itemCount, btn.GetFont(), accentCol, false /*pressed*/);
+                const wxImage imgPressed  = ext::ui_modernizer::generateFilterPillImage(label, itemCount, btn.GetFont(), accentCol, true  /*pressed*/);
+                const wxImage imgReleased = ext::ui_modernizer::generateFilterPillImage(label, itemCount, btn.GetFont(), accentCol, false /*pressed*/);
                 btn.init(imgPressed, imgReleased, 0 /*pad*/);
             }
         }

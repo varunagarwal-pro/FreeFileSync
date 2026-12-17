@@ -18,7 +18,6 @@
 #include <wx+/std_button_layout.h>
 #include "../base/file_hierarchy.h"
 #include "../ext/ui_modernizer.h"
-#include <zen/time.h>
 
 using namespace zen;
 using namespace fff;
@@ -96,110 +95,27 @@ wxColor getColorGridLine()
     return ext::ui_modernizer::getBorderColor();
 }
 
-std::wstring formatCompactIsoTime(time_t utcTime)
+ext::ui_modernizer::ActionBadgeKind toActionBadgeKind(SyncOperation so)
 {
-    if (const TimeComp loc = getLocalTime(utcTime); loc != TimeComp())
-    {
-        const std::wstring iso = utfTo<std::wstring>(formatTime(Zstr("%Y-%m-%d %H:%M:%S"), loc));
-        if (!iso.empty())
-            return iso;
-    }
-    return formatUtcToLocalTime(utcTime);
-}
-
-void drawCompactActionBadge(wxDC& dc, const wxRect& rect, SyncOperation so, bool active, bool enabled, int alignment)
-{
-    const bool dark = ext::ui_modernizer::isDarkTheme();
-
-    wxString glyph;
-    wxColor borderCol;
-    wxColor fillCol;
-    wxColor glyphCol;
-    bool drawPill = true;
-
     switch (so)
     {
         case SO_CREATE_RIGHT:
         case SO_OVERWRITE_RIGHT:
         case SO_MOVE_RIGHT_TO:
-        case SO_RENAME_RIGHT:
-            glyph     = wxT("→"); // ->
-            borderCol = dark ? wxColor{0x2e, 0x9e, 0x61} : wxColor{0x18, 0x7e, 0x48};
-            fillCol   = dark ? wxColor{0x15, 0x3b, 0x27} : wxColor{0xd9, 0xf5, 0xe4};
-            glyphCol  = dark ? wxColor{0x5e, 0xe2, 0x98} : wxColor{0x0f, 0x63, 0x37};
-            break;
-
+        case SO_RENAME_RIGHT:        return ext::ui_modernizer::ActionBadgeKind::toRight;
         case SO_CREATE_LEFT:
         case SO_OVERWRITE_LEFT:
         case SO_MOVE_LEFT_TO:
-        case SO_RENAME_LEFT:
-            glyph     = wxT("←"); // <-
-            borderCol = dark ? wxColor{0x3b, 0x82, 0xf6} : wxColor{0x19, 0x62, 0xc2};
-            fillCol   = dark ? wxColor{0x17, 0x2e, 0x52} : wxColor{0xdc, 0xeb, 0xff};
-            glyphCol  = dark ? wxColor{0x7b, 0xb2, 0xff} : wxColor{0x12, 0x4c, 0x9c};
-            break;
-
+        case SO_RENAME_LEFT:         return ext::ui_modernizer::ActionBadgeKind::toLeft;
         case SO_DELETE_LEFT:
         case SO_DELETE_RIGHT:
         case SO_MOVE_LEFT_FROM:
-        case SO_MOVE_RIGHT_FROM:
-            glyph     = wxT("−"); // minus
-            borderCol = dark ? wxColor{0xe0, 0x55, 0x61} : wxColor{0xc4, 0x2b, 0x39};
-            fillCol   = dark ? wxColor{0x42, 0x1a, 0x20} : wxColor{0xfd, 0xde, 0xe1};
-            glyphCol  = dark ? wxColor{0xff, 0x85, 0x8f} : wxColor{0xa6, 0x1e, 0x2a};
-            break;
-
-        case SO_UNRESOLVED_CONFLICT:
-            glyph     = wxT("⚠"); // warning
-            borderCol = dark ? wxColor{0xd9, 0x9b, 0x26} : wxColor{0xb8, 0x78, 0x08};
-            fillCol   = dark ? wxColor{0x3f, 0x2f, 0x11} : wxColor{0xfe, 0xf1, 0xc7};
-            glyphCol  = dark ? wxColor{0xf6, 0xc3, 0x44} : wxColor{0x8f, 0x5b, 0x00};
-            break;
-
-        case SO_EQUAL:
-            glyph    = wxT("=");
-            glyphCol = ext::ui_modernizer::getTextMuted();
-            drawPill = false;
-            break;
-
-        case SO_DO_NOTHING:
-            glyph    = wxT("—"); // em-dash
-            glyphCol = ext::ui_modernizer::getTextMuted();
-            drawPill = false;
-            break;
+        case SO_MOVE_RIGHT_FROM:     return ext::ui_modernizer::ActionBadgeKind::remove;
+        case SO_UNRESOLVED_CONFLICT: return ext::ui_modernizer::ActionBadgeKind::conflict;
+        case SO_EQUAL:               return ext::ui_modernizer::ActionBadgeKind::equal;
+        case SO_DO_NOTHING:          return ext::ui_modernizer::ActionBadgeKind::none;
     }
-
-    if (!active || !enabled)
-    {
-        const wxColor muted = ext::ui_modernizer::getTextMuted();
-        borderCol = muted;
-        fillCol   = ext::ui_modernizer::getSurfaceSubtle();
-        glyphCol  = muted;
-    }
-
-    const int pillW = std::min(rect.width - dipToWxsize(4), dipToWxsize(26));
-    const int pillH = std::min(rect.height - dipToWxsize(4), dipToWxsize(18));
-    if (pillW <= 4 || pillH <= 4)
-        return;
-
-    int px = rect.x + (rect.width - pillW) / 2;
-    if ((alignment & wxALIGN_LEFT) && !(alignment & wxALIGN_CENTER_HORIZONTAL))
-        px = rect.x + dipToWxsize(2);
-    else if ((alignment & wxALIGN_RIGHT) && !(alignment & wxALIGN_CENTER_HORIZONTAL))
-        px = rect.x + rect.width - pillW - dipToWxsize(2);
-    const int py = rect.y + (rect.height - pillH) / 2;
-
-    if (drawPill)
-    {
-        wxDCPenChanger   pen(dc, wxPen(borderCol, dipToWxsize(1)));
-        wxDCBrushChanger brush(dc, wxBrush(fillCol));
-        dc.DrawRoundedRectangle(px, py, pillW, pillH, dipToWxsize(4));
-    }
-
-    wxDCFontChanger       font(dc, dc.GetFont().Bold());
-    wxDCTextColourChanger txtCol(dc, glyphCol);
-    const wxSize ext = dc.GetTextExtent(glyph);
-    dc.DrawText(glyph, px + (pillW - ext.x) / 2, py + (pillH - ext.y) / 2);
+    return ext::ui_modernizer::ActionBadgeKind::none;
 }
 
 const int FILE_GRID_GAP_SIZE_DIP = 2;
@@ -687,8 +603,8 @@ private:
 
                     case ColumnTypeRim::date:
                         visitFSObject(*fsObj, [](const FolderPair& folder) {},
-                                      [&](const FilePair&       file) { value = formatCompactIsoTime(file   .getLastWriteTime<side>()); },
-                                      [&](const SymlinkPair& symlink) { value = formatCompactIsoTime(symlink.getLastWriteTime<side>()); });
+                                      [&](const FilePair&       file) { value = ext::ui_modernizer::formatCompactIsoTime(file   .getLastWriteTime<side>()); },
+                                      [&](const SymlinkPair& symlink) { value = ext::ui_modernizer::formatCompactIsoTime(symlink.getLastWriteTime<side>()); });
                         break;
 
                     case ColumnTypeRim::extension:
@@ -1814,19 +1730,19 @@ private:
                     switch (rowHoverCenter)
                     {
                         case HoverAreaCenter::dirLeft:
-                            drawCompactActionBadge(dc, rect, pdi.fsObj->testSyncOperation(SyncDirection::left), isActiveObj, enabled, wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL);
+                            ext::ui_modernizer::drawCompactActionBadge(dc, rect, toActionBadgeKind(pdi.fsObj->testSyncOperation(SyncDirection::left)), isActiveObj, enabled, wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL);
                             break;
                         case HoverAreaCenter::dirNone:
-                            drawCompactActionBadge(dc, rect, pdi.fsObj->testSyncOperation(SyncDirection::none), isActiveObj, enabled, wxALIGN_CENTER);
+                            ext::ui_modernizer::drawCompactActionBadge(dc, rect, toActionBadgeKind(pdi.fsObj->testSyncOperation(SyncDirection::none)), isActiveObj, enabled, wxALIGN_CENTER);
                             break;
                         case HoverAreaCenter::dirRight:
-                            drawCompactActionBadge(dc, rect, pdi.fsObj->testSyncOperation(SyncDirection::right), isActiveObj, enabled, wxALIGN_RIGHT | wxALIGN_CENTER_VERTICAL);
+                            ext::ui_modernizer::drawCompactActionBadge(dc, rect, toActionBadgeKind(pdi.fsObj->testSyncOperation(SyncDirection::right)), isActiveObj, enabled, wxALIGN_RIGHT | wxALIGN_CENTER_VERTICAL);
                             break;
                         case HoverAreaCenter::checkbox:
                             if (isActionView)
-                                drawCompactActionBadge(dc, rect, pdi.fsObj->getSyncOperation(), isActiveObj, enabled, wxALIGN_CENTER);
+                                ext::ui_modernizer::drawCompactActionBadge(dc, rect, toActionBadgeKind(pdi.fsObj->getSyncOperation()), isActiveObj, enabled, wxALIGN_CENTER);
                             else if (pdi.fsObj->getSyncOperation() != SO_EQUAL) //don't show = in both middle columns
-                                drawCompactActionBadge(dc, rect, pdi.fsObj->getSyncOperation(), false /*muted in diff view*/, enabled, wxALIGN_CENTER);
+                                ext::ui_modernizer::drawCompactActionBadge(dc, rect, toActionBadgeKind(pdi.fsObj->getSyncOperation()), false /*muted in diff view*/, enabled, wxALIGN_CENTER);
                             break;
                     }
                 }
