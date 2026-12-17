@@ -283,12 +283,14 @@ wxColour ext::ui_modernizer::getActionAccentColor(ActionBadgeKind kind)
     const bool dark = computeIsDark();
     switch (kind)
     {
-        case ActionBadgeKind::toRight:  return dark ? wxColour{0x2e, 0x9e, 0x61} : wxColour{0x18, 0x7e, 0x48};
-        case ActionBadgeKind::toLeft:   return dark ? wxColour{0x3b, 0x82, 0xf6} : wxColour{0x19, 0x62, 0xc2};
-        case ActionBadgeKind::remove:   return dark ? wxColour{0xe0, 0x55, 0x61} : wxColour{0xc4, 0x2b, 0x39};
-        case ActionBadgeKind::conflict: return dark ? wxColour{0xd9, 0x9b, 0x26} : wxColour{0xb8, 0x78, 0x08};
+        case ActionBadgeKind::createRight:
+        case ActionBadgeKind::createLeft:  return dark ? wxColour{0x2e, 0x9e, 0x61} : wxColour{0x18, 0x7e, 0x48}; // emerald
+        case ActionBadgeKind::updateRight:
+        case ActionBadgeKind::updateLeft:  return dark ? wxColour{0x3b, 0x82, 0xf6} : wxColour{0x19, 0x62, 0xc2}; // cobalt blue
+        case ActionBadgeKind::remove:      return dark ? wxColour{0xe0, 0x55, 0x61} : wxColour{0xc4, 0x2b, 0x39}; // crimson
+        case ActionBadgeKind::conflict:    return dark ? wxColour{0xd9, 0x9b, 0x26} : wxColour{0xb8, 0x78, 0x08}; // amber
         case ActionBadgeKind::equal:
-        case ActionBadgeKind::none:     return getTextMuted();
+        case ActionBadgeKind::none:        return getTextMuted();
     }
     return getTextMuted();
 }
@@ -316,15 +318,17 @@ void ext::ui_modernizer::drawCompactActionBadge(wxDC& dc, const wxRect& rect, Ac
 
     switch (kind)
     {
-        case ActionBadgeKind::toRight:
-            glyph     = wxT("\u2192");
+        case ActionBadgeKind::createRight:
+        case ActionBadgeKind::createLeft:
+            glyph     = kind == ActionBadgeKind::createRight ? wxT("\u2192") : wxT("\u2190");
             borderCol = getActionAccentColor(kind);
             fillCol   = dark ? wxColour{0x15, 0x3b, 0x27} : wxColour{0xd9, 0xf5, 0xe4};
             glyphCol  = dark ? wxColour{0x5e, 0xe2, 0x98} : wxColour{0x0f, 0x63, 0x37};
             break;
 
-        case ActionBadgeKind::toLeft:
-            glyph     = wxT("\u2190");
+        case ActionBadgeKind::updateRight:
+        case ActionBadgeKind::updateLeft:
+            glyph     = kind == ActionBadgeKind::updateRight ? wxT("\u2192") : wxT("\u2190");
             borderCol = getActionAccentColor(kind);
             fillCol   = dark ? wxColour{0x17, 0x2e, 0x52} : wxColour{0xdc, 0xeb, 0xff};
             glyphCol  = dark ? wxColour{0x7b, 0xb2, 0xff} : wxColour{0x12, 0x4c, 0x9c};

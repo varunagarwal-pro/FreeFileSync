@@ -5671,12 +5671,12 @@ void MainDialog::updateGridViewData()
         updateFilterButton(*m_bpButtonShowEqual,       _("Equal"),      pillSlate, viewStats.equal);
         updateFilterButton(*m_bpButtonShowConflict,    _("Conflict"),   pillAmber, viewStats.conflict);
 
-        updateFilterButton(*m_bpButtonShowCreateLeft,  _("Create L"),   pillBlue,  viewStats.createLeft);
+        updateFilterButton(*m_bpButtonShowCreateLeft,  _("Create L"),   pillGreen, viewStats.createLeft);
         updateFilterButton(*m_bpButtonShowCreateRight, _("Create R"),   pillGreen, viewStats.createRight);
         updateFilterButton(*m_bpButtonShowDeleteLeft,  _("Delete L"),   pillRed,   viewStats.deleteLeft);
         updateFilterButton(*m_bpButtonShowDeleteRight, _("Delete R"),   pillRed,   viewStats.deleteRight);
         updateFilterButton(*m_bpButtonShowUpdateLeft,  _("Update L"),   pillBlue,  viewStats.updateLeft);
-        updateFilterButton(*m_bpButtonShowUpdateRight, _("Update R"),   pillGreen, viewStats.updateRight);
+        updateFilterButton(*m_bpButtonShowUpdateRight, _("Update R"),   pillBlue,  viewStats.updateRight);
         updateFilterButton(*m_bpButtonShowDoNothing,   _("Do Nothing"), pillSlate, viewStats.updateNone);
 
         m_bpButtonShowLeftOnly  ->Hide();
@@ -5711,10 +5711,10 @@ void MainDialog::updateGridViewData()
         m_bpButtonShowUpdateRight->Hide();
         m_bpButtonShowDoNothing  ->Hide();
 
-        updateFilterButton(*m_bpButtonShowLeftOnly,    _("Left Only"),   pillBlue,  viewStats.leftOnly);
+        updateFilterButton(*m_bpButtonShowLeftOnly,    _("Left Only"),   pillGreen, viewStats.leftOnly);
         updateFilterButton(*m_bpButtonShowRightOnly,   _("Right Only"),  pillGreen, viewStats.rightOnly);
         updateFilterButton(*m_bpButtonShowLeftNewer,   _("Left Newer"),  pillBlue,  viewStats.leftNewer);
-        updateFilterButton(*m_bpButtonShowRightNewer,  _("Right Newer"), pillGreen, viewStats.rightNewer);
+        updateFilterButton(*m_bpButtonShowRightNewer,  _("Right Newer"), pillBlue,  viewStats.rightNewer);
         updateFilterButton(*m_bpButtonShowDifferent,   _("Different"),   pillRed,   viewStats.different);
     }
 

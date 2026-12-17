@@ -21,8 +21,10 @@ enum class ThemeMode
 
 enum class ActionBadgeKind
 {
-    toRight,
-    toLeft,
+    createRight,
+    createLeft,
+    updateRight,
+    updateLeft,
     remove,
     conflict,
     equal,

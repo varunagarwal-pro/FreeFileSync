@@ -100,13 +100,13 @@ ext::ui_modernizer::ActionBadgeKind toActionBadgeKind(SyncOperation so)
     switch (so)
     {
         case SO_CREATE_RIGHT:
-        case SO_OVERWRITE_RIGHT:
-        case SO_MOVE_RIGHT_TO:
-        case SO_RENAME_RIGHT:        return ext::ui_modernizer::ActionBadgeKind::toRight;
+        case SO_MOVE_RIGHT_TO:       return ext::ui_modernizer::ActionBadgeKind::createRight;
         case SO_CREATE_LEFT:
+        case SO_MOVE_LEFT_TO:        return ext::ui_modernizer::ActionBadgeKind::createLeft;
+        case SO_OVERWRITE_RIGHT:
+        case SO_RENAME_RIGHT:        return ext::ui_modernizer::ActionBadgeKind::updateRight;
         case SO_OVERWRITE_LEFT:
-        case SO_MOVE_LEFT_TO:
-        case SO_RENAME_LEFT:         return ext::ui_modernizer::ActionBadgeKind::toLeft;
+        case SO_RENAME_LEFT:         return ext::ui_modernizer::ActionBadgeKind::updateLeft;
         case SO_DELETE_LEFT:
         case SO_DELETE_RIGHT:
         case SO_MOVE_LEFT_FROM:

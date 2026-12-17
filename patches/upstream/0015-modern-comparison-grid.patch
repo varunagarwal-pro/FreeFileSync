@@ -1,5 +1,5 @@
 diff --git a/FreeFileSync/Source/ui/file_grid.cpp b/FreeFileSync/Source/ui/file_grid.cpp
-index 268bf97..25128b2 100644
+index 268bf97..8dbf0ca 100644
 --- a/FreeFileSync/Source/ui/file_grid.cpp
 +++ b/FreeFileSync/Source/ui/file_grid.cpp
 @@ -17,6 +17,7 @@
@@ -35,25 +35,26 @@ index 268bf97..25128b2 100644
 +    return dark ? wxColor{0x1b, 0x4d, 0x32} /*calm emerald*/ :
 +           wxColor{0xc2, 0xef, 0xd1} /*soft emerald*/;
 +}
-+
+ 
+-    return wxSystemSettings::GetAppearance().IsDark() ? wxColor{0x6c, 0xfb, 0x53} /*medium green*/ :
+-           wxColor{0xc4, 0xff, 0xb9} /*light green*/;
 +wxColor getColorSyncDelete()
 +{
 +    return ext::ui_modernizer::isDarkTheme() ? wxColor{0x4a, 0x1e, 0x24} /*muted crimson*/ :
 +           wxColor{0xfc, 0xd4, 0xd6} /*soft crimson*/;
-+}
+ }
  
--    return wxSystemSettings::GetAppearance().IsDark() ? wxColor{0x6c, 0xfb, 0x53} /*medium green*/ :
--           wxColor{0xc4, 0xff, 0xb9} /*light green*/;
+-wxColor getColorConflictBackground (bool faint) { if (faint) return {0xfe, 0xfe, 0xda}; return {247, 252,  62}; } //yellow
+-wxColor getColorDifferentBackground(bool faint) { if (faint) return {0xff, 0xed, 0xee}; return {255, 185, 187}; } //red
 +wxColor getColorConflictBackground(bool faint)
 +{
 +    const bool dark = ext::ui_modernizer::isDarkTheme();
 +    if (faint)
 +        return dark ? wxColor{0x36, 0x2a, 0x12} /*warm dark amber tint*/ : wxColor{0xfe, 0xf6, 0xdb};
 +    return dark ? wxColor{0x57, 0x41, 0x15} : wxColor{0xfd, 0xe8, 0x9b};
- }
++}
  
--wxColor getColorConflictBackground (bool faint) { if (faint) return {0xfe, 0xfe, 0xda}; return {247, 252,  62}; } //yellow
--wxColor getColorDifferentBackground(bool faint) { if (faint) return {0xff, 0xed, 0xee}; return {255, 185, 187}; } //red
+-wxColor getColorSymlinkBackground() { return {238, 201, 0}; } //orange
 +wxColor getColorDifferentBackground(bool faint)
 +{
 +    const bool dark = ext::ui_modernizer::isDarkTheme();
@@ -61,20 +62,19 @@ index 268bf97..25128b2 100644
 +        return dark ? wxColor{0x36, 0x1c, 0x20} /*muted rose tint*/ : wxColor{0xfc, 0xe8, 0xea};
 +    return dark ? wxColor{0x57, 0x21, 0x28} : wxColor{0xf9, 0xc3, 0xc7};
 +}
- 
--wxColor getColorSymlinkBackground() { return {238, 201, 0}; } //orange
++
 +wxColor getColorSymlinkBackground()
 +{
 +    return ext::ui_modernizer::isDarkTheme() ? wxColor{0x47, 0x38, 0x14} : wxColor{0xfc, 0xe6, 0x9c};
 +}
- 
--wxColor getColorInactiveBack() { return wxSystemSettings::GetAppearance().IsDark() ? 0x6c6c6c /*medium grey*/ : 0xe4e4e4 /*light grey*/; }
--wxColor getColorInactiveText() { return wxSystemSettings::GetAppearance().IsDark() ? 0xffffff /*white*/       : 0x404040 /*dark grey*/; }
++
 +wxColor getColorInactiveBack()
 +{
 +    return ext::ui_modernizer::isDarkTheme() ? wxColor{0x28, 0x2d, 0x38} : wxColor{0xe8, 0xec, 0xf2};
 +}
-+
+ 
+-wxColor getColorInactiveBack() { return wxSystemSettings::GetAppearance().IsDark() ? 0x6c6c6c /*medium grey*/ : 0xe4e4e4 /*light grey*/; }
+-wxColor getColorInactiveText() { return wxSystemSettings::GetAppearance().IsDark() ? 0xffffff /*white*/       : 0x404040 /*dark grey*/; }
 +wxColor getColorInactiveText()
 +{
 +    return ext::ui_modernizer::getTextMuted();
@@ -92,13 +92,13 @@ index 268bf97..25128b2 100644
 +    switch (so)
 +    {
 +        case SO_CREATE_RIGHT:
-+        case SO_OVERWRITE_RIGHT:
-+        case SO_MOVE_RIGHT_TO:
-+        case SO_RENAME_RIGHT:        return ext::ui_modernizer::ActionBadgeKind::toRight;
++        case SO_MOVE_RIGHT_TO:       return ext::ui_modernizer::ActionBadgeKind::createRight;
 +        case SO_CREATE_LEFT:
++        case SO_MOVE_LEFT_TO:        return ext::ui_modernizer::ActionBadgeKind::createLeft;
++        case SO_OVERWRITE_RIGHT:
++        case SO_RENAME_RIGHT:        return ext::ui_modernizer::ActionBadgeKind::updateRight;
 +        case SO_OVERWRITE_LEFT:
-+        case SO_MOVE_LEFT_TO:
-+        case SO_RENAME_LEFT:         return ext::ui_modernizer::ActionBadgeKind::toLeft;
++        case SO_RENAME_LEFT:         return ext::ui_modernizer::ActionBadgeKind::updateLeft;
 +        case SO_DELETE_LEFT:
 +        case SO_DELETE_RIGHT:
 +        case SO_MOVE_LEFT_FROM:
@@ -946,7 +946,7 @@ index ddaf6c6..ad11a82 100644
      /*             /|\
                      | (applyFilterBy...)      */
 diff --git a/FreeFileSync/Source/ui/main_dlg.cpp b/FreeFileSync/Source/ui/main_dlg.cpp
-index 3d2582c..fa280c2 100644
+index 3d2582c..4adb8b3 100644
 --- a/FreeFileSync/Source/ui/main_dlg.cpp
 +++ b/FreeFileSync/Source/ui/main_dlg.cpp
 @@ -43,6 +43,11 @@
@@ -1182,12 +1182,12 @@ index 3d2582c..fa280c2 100644
 -        updateFilterButton(*m_bpButtonShowUpdateLeft,  "so_update_left",  viewStats.updateLeft);
 -        updateFilterButton(*m_bpButtonShowUpdateRight, "so_update_right", viewStats.updateRight);
 -        updateFilterButton(*m_bpButtonShowDoNothing,   "so_none",         viewStats.updateNone);
-+        updateFilterButton(*m_bpButtonShowCreateLeft,  _("Create L"),   pillBlue,  viewStats.createLeft);
++        updateFilterButton(*m_bpButtonShowCreateLeft,  _("Create L"),   pillGreen, viewStats.createLeft);
 +        updateFilterButton(*m_bpButtonShowCreateRight, _("Create R"),   pillGreen, viewStats.createRight);
 +        updateFilterButton(*m_bpButtonShowDeleteLeft,  _("Delete L"),   pillRed,   viewStats.deleteLeft);
 +        updateFilterButton(*m_bpButtonShowDeleteRight, _("Delete R"),   pillRed,   viewStats.deleteRight);
 +        updateFilterButton(*m_bpButtonShowUpdateLeft,  _("Update L"),   pillBlue,  viewStats.updateLeft);
-+        updateFilterButton(*m_bpButtonShowUpdateRight, _("Update R"),   pillGreen, viewStats.updateRight);
++        updateFilterButton(*m_bpButtonShowUpdateRight, _("Update R"),   pillBlue,  viewStats.updateRight);
 +        updateFilterButton(*m_bpButtonShowDoNothing,   _("Do Nothing"), pillSlate, viewStats.updateNone);
  
          m_bpButtonShowLeftOnly  ->Hide();
@@ -1216,10 +1216,10 @@ index 3d2582c..fa280c2 100644
 -        updateFilterButton(*m_bpButtonShowLeftNewer,  "cat_left_newer",  viewStats.leftNewer);
 -        updateFilterButton(*m_bpButtonShowRightNewer, "cat_right_newer", viewStats.rightNewer);
 -        updateFilterButton(*m_bpButtonShowDifferent,  "cat_different",   viewStats.different);
-+        updateFilterButton(*m_bpButtonShowLeftOnly,    _("Left Only"),   pillBlue,  viewStats.leftOnly);
++        updateFilterButton(*m_bpButtonShowLeftOnly,    _("Left Only"),   pillGreen, viewStats.leftOnly);
 +        updateFilterButton(*m_bpButtonShowRightOnly,   _("Right Only"),  pillGreen, viewStats.rightOnly);
 +        updateFilterButton(*m_bpButtonShowLeftNewer,   _("Left Newer"),  pillBlue,  viewStats.leftNewer);
-+        updateFilterButton(*m_bpButtonShowRightNewer,  _("Right Newer"), pillGreen, viewStats.rightNewer);
++        updateFilterButton(*m_bpButtonShowRightNewer,  _("Right Newer"), pillBlue,  viewStats.rightNewer);
 +        updateFilterButton(*m_bpButtonShowDifferent,   _("Different"),   pillRed,   viewStats.different);
      }
  
