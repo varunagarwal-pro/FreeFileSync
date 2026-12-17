@@ -407,15 +407,15 @@ index a1c815f..b50e2b0 100644
      //Windows User Experience Interaction Guidelines: tool tips should have 5s timeout, info tips no timeout => compromise:
      wxToolTip::Enable(true); //wxWidgets screw-up: wxToolTip::SetAutoPop is no-op if global tooltip window is not yet constructed: wxToolTip::Enable creates it
 diff --git a/FreeFileSync/Source/base/dir_lock.cpp b/FreeFileSync/Source/base/dir_lock.cpp
-index 7748f9f..1942364 100644
 --- a/FreeFileSync/Source/base/dir_lock.cpp
 +++ b/FreeFileSync/Source/base/dir_lock.cpp
-@@ -16,10 +16,14 @@
+@@ -16,10 +16,15 @@
  #include <zen/file_io.h>
  #include <zen/sys_info.h>
  
 +#ifdef _WIN32
 +    #include <iostream>
++    #include "../ext/win32/port/win32_common.h"
 +#else
      #include <iostream> //std::cerr
      #include <fcntl.h>  //open()
@@ -425,12 +425,12 @@ index 7748f9f..1942364 100644
  
  using namespace zen;
  using namespace fff;
-@@ -89,6 +93,17 @@ private:
+@@ -89,6 +94,17 @@
      {
          try
          {
 +#ifdef _WIN32
-+            const std::wstring wPath = utfTo<std::wstring>(lockFilePath_);
++            const std::wstring wPath = ffs_win32::toAlwaysExtendedWin32Path(lockFilePath_);
 +            HANDLE hLock = ::CreateFileW(wPath.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
 +                                         nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
 +            if (hLock == INVALID_HANDLE_VALUE)
@@ -443,7 +443,7 @@ index 7748f9f..1942364 100644
  #if 1
              const int fdLockFile = ::open(lockFilePath_.c_str(), O_WRONLY | O_APPEND | O_CLOEXEC);
              if (fdLockFile == -1)
-@@ -113,6 +128,7 @@ private:
+@@ -113,6 +129,7 @@
                  THROW_LAST_SYS_ERROR("write");
              }
              ASSERT_SYSERROR(bytesWritten == 1); //better safe than sorry
@@ -451,7 +451,7 @@ index 7748f9f..1942364 100644
          }
          catch (const SysError& e)
          {
-@@ -124,6 +140,25 @@ private:
+@@ -124,6 +141,25 @@
  };
  
  
@@ -477,7 +477,7 @@ index 7748f9f..1942364 100644
      using ProcessId = pid_t;
      using SessionId = pid_t;
  
-@@ -139,6 +174,7 @@ std::optional<SessionId> getSessionId(ProcessId processId) //throw FileError
+@@ -139,6 +175,7 @@
  
      return procSid;
  }
@@ -485,7 +485,7 @@ index 7748f9f..1942364 100644
  
  
  struct LockInformation //throw FileError
-@@ -163,6 +199,10 @@ LockInformation getLockInfoFromCurrentProcess() //throw FileError
+@@ -163,6 +200,10 @@
          .userId = utfTo<std::string>(getLoginUser()), //throw FileError
      };
  
@@ -496,7 +496,7 @@ index 7748f9f..1942364 100644
      const std::string osName = "Linux";
  
      //wxGetFullHostName()? kills performance and can hang for some users, so don't touch!
-@@ -176,6 +216,7 @@ LockInformation getLockInfoFromCurrentProcess() //throw FileError
+@@ -176,6 +217,7 @@
      lockInfo.computerName += buf.data(); //can be "(none)"!
  
      lockInfo.processId = ::getpid(); //never fails
@@ -504,7 +504,7 @@ index 7748f9f..1942364 100644
  
      std::optional<SessionId> sessionIdTmp = getSessionId(lockInfo.processId); //throw FileError
      if (!sessionIdTmp)
-@@ -296,6 +337,21 @@ ProcessStatus getProcessStatus(const LockInformation& lockInfo) //throw FileErro
+@@ -296,6 +338,21 @@
  DEFINE_NEW_FILE_ERROR(ErrorFileNotExisting)
  uint64_t getLockFileSize(const Zstring& filePath) //throw FileError, ErrorFileNotExisting
  {
@@ -526,7 +526,7 @@ index 7748f9f..1942364 100644
      struct stat fileInfo = {};
      if (::stat(filePath.c_str(), &fileInfo) == 0)
          return fileInfo.st_size;
-@@ -303,6 +359,7 @@ uint64_t getLockFileSize(const Zstring& filePath) //throw FileError, ErrorFileNo
+@@ -303,6 +360,7 @@
      if (errno == ENOENT)
          throw ErrorFileNotExisting(replaceCpy(_("Cannot read file attributes of %x."), L"%x", fmtPath(filePath)), formatSystemError("stat", errno));
      THROW_LAST_FILE_ERROR(replaceCpy(_("Cannot read file attributes of %x."), L"%x", fmtPath(filePath)), "stat");
@@ -534,12 +534,12 @@ index 7748f9f..1942364 100644
  }
  
  
-@@ -417,6 +474,19 @@ void releaseLock(const Zstring& lockFilePath) { removeFilePlain(lockFilePath); }
+@@ -417,6 +475,19 @@
  
  bool tryLock(const Zstring& lockFilePath) //throw FileError
  {
 +#ifdef _WIN32
-+    const std::wstring wPath = utfTo<std::wstring>(lockFilePath);
++    const std::wstring wPath = ffs_win32::toAlwaysExtendedWin32Path(lockFilePath);
 +    HANDLE hFile = ::CreateFileW(wPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
 +                                 nullptr, CREATE_NEW, FILE_ATTRIBUTE_HIDDEN, nullptr);
 +    if (hFile == INVALID_HANDLE_VALUE)
@@ -554,7 +554,7 @@ index 7748f9f..1942364 100644
      //important: we want the lock file to have exactly the permissions specified
      //=> yes, disabling umask() is messy (per-process!), but fchmod() may not be supported: https://freefilesync.org/forum/viewtopic.php?t=8096
      const mode_t oldMask = ::umask(0); //always succeeds
-@@ -436,6 +506,7 @@ bool tryLock(const Zstring& lockFilePath) //throw FileError
+@@ -436,6 +507,7 @@
          THROW_LAST_FILE_ERROR(replaceCpy(_("Cannot write file %x."), L"%x", fmtPath(lockFilePath)), "open");
      }
      FileOutputPlain fileOut(hFile, lockFilePath); //pass handle ownership

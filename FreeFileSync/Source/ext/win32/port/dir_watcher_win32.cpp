@@ -46,7 +46,15 @@ struct DirWatcher::Impl
     {
         if (hDir != INVALID_HANDLE_VALUE)
         {
-            ::CancelIoEx(hDir, &ovl);
+            if (pending)
+            {
+                if (::CancelIoEx(hDir, &ovl) || ::GetLastError() != ERROR_NOT_FOUND)
+                {
+                    DWORD bytesTransferred = 0;
+                    ::GetOverlappedResult(hDir, &ovl, &bytesTransferred, TRUE /*bWait*/);
+                }
+                pending = false;
+            }
             ::CloseHandle(hDir);
         }
         if (hEvent)

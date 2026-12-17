@@ -91,6 +91,124 @@ time_t fileTimeToUnixTime(const FILETIME& ft)
     return static_cast<time_t>(uli.QuadPart / WINDOWS_TICK - SEC_TO_UNIX_EPOCH);
 }
 
+time_t largeIntToUnixTime(const LARGE_INTEGER& li)
+{
+    constexpr uint64_t WINDOWS_TICK = 10000000ULL;
+    constexpr uint64_t SEC_TO_UNIX_EPOCH = 11644473600ULL;
+    return static_cast<time_t>(static_cast<uint64_t>(li.QuadPart) / WINDOWS_TICK - SEC_TO_UNIX_EPOCH);
+}
+
+zen::FileIndex getFileIndexFromHandle(HANDLE h) noexcept
+{
+    BY_HANDLE_FILE_INFORMATION bhfi = {};
+    if (!::GetFileInformationByHandle(h, &bhfi))
+        return 0;
+    return (static_cast<uint64_t>(bhfi.nFileIndexHigh) << 32) | bhfi.nFileIndexLow;
+}
+
+zen::FileIndex getFileIndexNoRecall(const std::wstring& wPath) noexcept
+{
+    HANDLE h = ::CreateFileW(wPath.c_str(),
+                             0, // metadata-only access; never triggers cloud recall
+                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                             nullptr,
+                             OPEN_EXISTING,
+                             FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_NO_RECALL,
+                             nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+        return 0;
+    const zen::FileIndex idx = getFileIndexFromHandle(h);
+    ::CloseHandle(h);
+    return idx;
+}
+
+bool isSymlinkReparseTag(const std::wstring& itemW) noexcept
+{
+    WIN32_FIND_DATAW fd = {};
+    HANDLE h = ::FindFirstFileW(itemW.c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE)
+        return false;
+    ::FindClose(h);
+    return fd.dwReserved0 == IO_REPARSE_TAG_SYMLINK ||
+           fd.dwReserved0 == IO_REPARSE_TAG_MOUNT_POINT;
+}
+
+void handleSymlinkEntry(const Zstring& itemName,
+                        const Zstring& itemPath,
+                        time_t modTime,
+                        AbstractFileSystem::TraverserCallback& cb,
+                        std::mutex& cbMtx,
+                        std::vector<ext::win32::Win32ScanSubDir>& outSubDirs)
+{
+    AbstractFileSystem::TraverserCallback::HandleLink hl;
+    {
+        std::lock_guard lk(cbMtx);
+        hl = cb.onSymlink({itemName, modTime});
+    }
+    if (hl != AbstractFileSystem::TraverserCallback::HandleLink::follow)
+        return;
+
+    const std::wstring targetW = ext::win32::toWin32LongPath(itemPath);
+    BY_HANDLE_FILE_INFORMATION bhfi = {};
+    bool resolved = false;
+    for (size_t retry = 0;; ++retry)
+    {
+        HANDLE hTarget = ::CreateFileW(targetW.c_str(),
+                                       0, // metadata-only access
+                                       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                       nullptr,
+                                       OPEN_EXISTING,
+                                       FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_NO_RECALL,
+                                       nullptr);
+        if (hTarget != INVALID_HANDLE_VALUE)
+        {
+            const BOOL ok = ::GetFileInformationByHandle(hTarget, &bhfi);
+            const DWORD ec = ok ? ERROR_SUCCESS : ::GetLastError();
+            ::CloseHandle(hTarget);
+            if (ok)
+            {
+                resolved = true;
+                break;
+            }
+            const FileError err(replaceCpy(_("Cannot resolve symbolic link %x."), L"%x", fmtPath(itemPath)),
+                                formatSystemError("GetFileInformationByHandle", ec));
+            std::lock_guard lk(cbMtx);
+            if (cb.reportItemError({err.toString(), std::chrono::steady_clock::now(), retry}, itemName) ==
+                AbstractFileSystem::TraverserCallback::HandleError::ignore)
+                break;
+        }
+        else
+        {
+            const DWORD ec = ::GetLastError();
+            const FileError err(replaceCpy(_("Cannot resolve symbolic link %x."), L"%x", fmtPath(itemPath)),
+                                formatSystemError("CreateFileW", ec));
+            std::lock_guard lk(cbMtx);
+            if (cb.reportItemError({err.toString(), std::chrono::steady_clock::now(), retry}, itemName) ==
+                AbstractFileSystem::TraverserCallback::HandleError::ignore)
+                break;
+        }
+    }
+
+    if (!resolved)
+        return;
+
+    const bool targetIsDir = (bhfi.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    std::lock_guard lk(cbMtx);
+    if (targetIsDir)
+    {
+        if (auto subCb = cb.onFolder({itemName, true}))
+            outSubDirs.push_back({itemPath, std::move(subCb)});
+    }
+    else
+    {
+        const uint64_t targetSize = (static_cast<uint64_t>(bhfi.nFileSizeHigh) << 32) | bhfi.nFileSizeLow;
+        const time_t targetModTime = fileTimeToUnixTime(bhfi.ftLastWriteTime);
+        const auto targetFileId = static_cast<AbstractFileSystem::FingerPrint>(
+            (static_cast<uint64_t>(bhfi.nFileIndexHigh) << 32) | bhfi.nFileIndexLow);
+        cb.onFile({itemName, targetSize, targetModTime, targetFileId, true});
+    }
+}
+
 // Chunked no-recall copy for locally hydrated OneDrive / Cloud Filter reparse files.
 // Avoids CopyFileExW stalls on cldflt.sys reparse/metadata hooks and checks cancel on every 2 MiB chunk.
 bool copyCloudSafeStreamW(const Zstring& sourceFile,
@@ -189,6 +307,8 @@ bool copyCloudSafeStreamW(const Zstring& sourceFile,
     finalized = true;
     outResult.fileSize = totalCopied;
     outResult.sourceModTime = {.tv_sec = fileTimeToUnixTime(srcFad.ftLastWriteTime), .tv_nsec = 0};
+    outResult.sourceFileIdx = getFileIndexFromHandle(hSrc);
+    outResult.targetFileIdx = getFileIndexFromHandle(hDst);
     return true;
 }
 } // namespace
@@ -295,6 +415,8 @@ bool ext::win32::fastCopyFileW(const Zstring& sourceFile,
         outResult.fileSize = sz.QuadPart;
         outResult.sourceModTime = {.tv_sec = fileTimeToUnixTime(fad.ftLastWriteTime), .tv_nsec = 0};
     }
+    outResult.sourceFileIdx = getFileIndexNoRecall(srcW);
+    outResult.targetFileIdx = getFileIndexNoRecall(dstW);
     return true;
 }
 
@@ -314,6 +436,91 @@ void ext::win32::scanDirectoryFastW(const Zstring& dirPath,
                                     std::mutex& cbMtx,
                                     std::vector<Win32ScanSubDir>& outSubDirs)
 {
+    // Primary path: GetFileInformationByHandleEx(FileIdBothDirectoryInfo) yields persistent NTFS/ReFS
+    // 64-bit File IDs in a single batched directory read (enabling "Detect Moved Files" without per-file opens).
+    const std::wstring dirW = toWin32LongPath(dirPath);
+    HANDLE hDir = ::CreateFileW(dirW.c_str(),
+                                FILE_LIST_DIRECTORY,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                nullptr,
+                                OPEN_EXISTING,
+                                FILE_FLAG_BACKUP_SEMANTICS,
+                                nullptr);
+    if (hDir != INVALID_HANDLE_VALUE)
+    {
+        ZEN_ON_SCOPE_EXIT(::CloseHandle(hDir));
+
+        constexpr DWORD kDirBufSize = 64 * 1024;
+        const auto buf = std::make_unique<std::byte[]>(kDirBufSize);
+        bool firstCall = true;
+        bool fallbackToFindFile = false;
+
+        for (;;)
+        {
+            if (!::GetFileInformationByHandleEx(hDir, FileIdBothDirectoryInfo, buf.get(), kDirBufSize))
+            {
+                const DWORD ec = ::GetLastError();
+                if (ec == ERROR_NO_MORE_FILES || ec == ERROR_FILE_NOT_FOUND)
+                    return;
+                if (firstCall && (ec == ERROR_INVALID_PARAMETER || ec == ERROR_NOT_SUPPORTED ||
+                                  ec == ERROR_INVALID_FUNCTION  || ec == ERROR_INVALID_LEVEL))
+                {
+                    fallbackToFindFile = true;
+                    break;
+                }
+                std::lock_guard lk(cbMtx);
+                (void)cb.reportDirError({replaceCpy(_("Cannot read directory %x."), L"%x", fmtPath(dirPath)),
+                                         std::chrono::steady_clock::now(), 0});
+                return;
+            }
+            firstCall = false;
+
+            const std::byte* ptr = buf.get();
+            for (;;)
+            {
+                const auto* info = reinterpret_cast<const FILE_ID_BOTH_DIR_INFO*>(ptr);
+                const size_t nameChars = info->FileNameLength / sizeof(wchar_t);
+                const bool isDot = (nameChars == 1 && info->FileName[0] == L'.') ||
+                                   (nameChars == 2 && info->FileName[0] == L'.' && info->FileName[1] == L'.');
+                if (!isDot && nameChars > 0)
+                {
+                    const Zstring itemName = wideToZstring(info->FileName, static_cast<int>(nameChars));
+                    const Zstring itemPath = appendPath(dirPath, itemName);
+                    const bool isReparse   = (info->FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+                    const bool isSymlink   = isReparse && isSymlinkReparseTag(toWin32LongPath(itemPath));
+                    const bool isDir       = (info->FileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+                    const time_t modTime   = largeIntToUnixTime(info->LastWriteTime);
+
+                    if (isSymlink)
+                    {
+                        handleSymlinkEntry(itemName, itemPath, modTime, cb, cbMtx, outSubDirs);
+                    }
+                    else if (isDir)
+                    {
+                        std::lock_guard lk(cbMtx);
+                        if (auto subCb = cb.onFolder({itemName, false}))
+                            outSubDirs.push_back({itemPath, std::move(subCb)});
+                    }
+                    else
+                    {
+                        const uint64_t fsize = static_cast<uint64_t>(info->EndOfFile.QuadPart);
+                        const auto fileId    = static_cast<AbstractFileSystem::FingerPrint>(info->FileId.QuadPart);
+                        std::lock_guard lk(cbMtx);
+                        cb.onFile({itemName, fsize, modTime, fileId, false});
+                    }
+                }
+
+                if (info->NextEntryOffset == 0)
+                    break;
+                ptr += info->NextEntryOffset;
+            }
+        }
+
+        if (!fallbackToFindFile)
+            return;
+    }
+
+    // Fallback path: FindFirstFileExW for filesystems that do not support FileIdBothDirectoryInfo (e.g. FAT32 / legacy NAS)
     const std::wstring pattern = toWin32LongPath(appendPath(dirPath, Zstr("*")));
     WIN32_FIND_DATAW fd = {};
     HANDLE hFind = ::FindFirstFileExW(pattern.c_str(),
@@ -350,17 +557,7 @@ void ext::win32::scanDirectoryFastW(const Zstring& dirPath,
 
         if (isSymlink)
         {
-            AbstractFileSystem::TraverserCallback::HandleLink hl;
-            {
-                std::lock_guard lk(cbMtx);
-                hl = cb.onSymlink({itemName, modTime});
-            }
-            if (hl == AbstractFileSystem::TraverserCallback::HandleLink::follow && isDir)
-            {
-                std::lock_guard lk(cbMtx);
-                if (auto subCb = cb.onFolder({itemName, true}))
-                    outSubDirs.push_back({itemPath, std::move(subCb)});
-            }
+            handleSymlinkEntry(itemName, itemPath, modTime, cb, cbMtx, outSubDirs);
         }
         else if (isDir)
         {

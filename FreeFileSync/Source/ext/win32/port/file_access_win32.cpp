@@ -8,7 +8,6 @@
 #include <zen/file_traverser.h>
 #include <zen/symlink_target.h>
 #include "win32_common.h"
-#include "../win32_hal.h"
 #include <aclapi.h>
 
 using namespace zen;
@@ -361,10 +360,8 @@ void zen::copySymlink(const Zstring& sourcePath, const Zstring& targetPath)
 FileCopyResult zen::copyNewFile(const Zstring& sourceFile, const Zstring& targetFile, const IoCallback& notifyUnbufferedIO)
 {
     FileCopyResult result{};
-    if (ext::win32::fastCopyFileW(sourceFile, targetFile, notifyUnbufferedIO, result))
-        return result;
-
-    // Fallback: stream copy through FileInputPlain (with VSS) -> FileOutputPlain
+    // Stream copy through FileInputPlain (with VSS) -> FileOutputPlain.
+    // Callers (afs/native.cpp) already attempt ext::tryFastCopyFile() first; avoid retrying fastCopyFileW here.
     FileInputPlain fileIn(sourceFile);
     const FileStatWin32& srcStat = fileIn.getStatBuffered();
 

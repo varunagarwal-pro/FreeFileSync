@@ -18,6 +18,7 @@
 
 #ifdef _WIN32
     #include <iostream>
+    #include "../ext/win32/port/win32_common.h"
 #else
     #include <iostream> //std::cerr
     #include <fcntl.h>  //open()
@@ -94,7 +95,7 @@ private:
         try
         {
 #ifdef _WIN32
-            const std::wstring wPath = utfTo<std::wstring>(lockFilePath_);
+            const std::wstring wPath = ffs_win32::toAlwaysExtendedWin32Path(lockFilePath_);
             HANDLE hLock = ::CreateFileW(wPath.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                          nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
             if (hLock == INVALID_HANDLE_VALUE)
@@ -475,7 +476,7 @@ void releaseLock(const Zstring& lockFilePath) { removeFilePlain(lockFilePath); }
 bool tryLock(const Zstring& lockFilePath) //throw FileError
 {
 #ifdef _WIN32
-    const std::wstring wPath = utfTo<std::wstring>(lockFilePath);
+    const std::wstring wPath = ffs_win32::toAlwaysExtendedWin32Path(lockFilePath);
     HANDLE hFile = ::CreateFileW(wPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                  nullptr, CREATE_NEW, FILE_ATTRIBUTE_HIDDEN, nullptr);
     if (hFile == INVALID_HANDLE_VALUE)
