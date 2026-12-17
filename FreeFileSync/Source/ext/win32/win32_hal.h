@@ -35,5 +35,9 @@ void scanDirectoryFastW(const Zstring& dirPath,
 
 // Applies Windows 11 DWM dark title bar + rounded corners to an HWND
 void applyDwmTheme(void* hwnd, bool isDark);
+
+// Installs a lightweight Windows unhandled-exception logger writing crash.log
+// into the given directory (e.g. portable Data/ folder) on fatal SEH crashes.
+void installCrashHandler(const Zstring& logDir);
 } // namespace ext::win32
 #endif

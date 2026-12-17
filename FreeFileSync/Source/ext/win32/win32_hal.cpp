@@ -583,4 +583,81 @@ void ext::win32::scanDirectoryFastW(const Zstring& dirPath,
     ::FindClose(hFind);
 }
 
+namespace
+{
+wchar_t g_crashLogPath[MAX_PATH * 2] = {};
+
+LONG WINAPI ffsUnhandledExceptionFilter(EXCEPTION_POINTERS* ep)
+{
+    if (!ep || !ep->ExceptionRecord || g_crashLogPath[0] == L'\0')
+        return EXCEPTION_CONTINUE_SEARCH;
+
+    HANDLE hFile = ::CreateFileW(g_crashLogPath, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                 nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (hFile != INVALID_HANDLE_VALUE)
+    {
+        SYSTEMTIME st{};
+        ::GetLocalTime(&st);
+
+        char buf[2048];
+        int len = std::snprintf(
+            buf, sizeof(buf),
+            "\r\n=== FreeFileSync Crash %04u-%02u-%02u %02u:%02u:%02u ===\r\n"
+            "ExceptionCode: 0x%08lX  Flags: 0x%08lX  Address: 0x%p\r\n",
+            st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond,
+            static_cast<unsigned long>(ep->ExceptionRecord->ExceptionCode),
+            static_cast<unsigned long>(ep->ExceptionRecord->ExceptionFlags),
+            ep->ExceptionRecord->ExceptionAddress);
+        if (len > 0)
+        {
+            DWORD written = 0;
+            ::WriteFile(hFile, buf, static_cast<DWORD>(len), &written, nullptr);
+        }
+
+        void* frames[32] = {};
+        const USHORT nFrames = ::CaptureStackBackTrace(0, 32, frames, nullptr);
+        for (USHORT i = 0; i < nFrames; ++i)
+        {
+            HMODULE hMod = nullptr;
+            char modName[MAX_PATH] = "<unknown>";
+            uintptr_t offset = reinterpret_cast<uintptr_t>(frames[i]);
+            if (::GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                     GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                     reinterpret_cast<LPCSTR>(frames[i]), &hMod) && hMod)
+            {
+                ::GetModuleFileNameA(hMod, modName, MAX_PATH);
+                offset = reinterpret_cast<uintptr_t>(frames[i]) - reinterpret_cast<uintptr_t>(hMod);
+            }
+            int flen = std::snprintf(buf, sizeof(buf), "  #%02u  %s + 0x%llX\r\n",
+                                     static_cast<unsigned>(i), modName,
+                                     static_cast<unsigned long long>(offset));
+            if (flen > 0)
+            {
+                DWORD written = 0;
+                ::WriteFile(hFile, buf, static_cast<DWORD>(flen), &written, nullptr);
+            }
+        }
+        ::CloseHandle(hFile);
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+} // namespace
+
+void ext::win32::installCrashHandler(const Zstring& logDir)
+{
+    std::wstring wdir = toWin32LongPath(logDir);
+    // Strip \?\ prefix for simple CreateFileW path if short enough
+    if (wdir.starts_with(L"\\\\?\\") && wdir.size() < MAX_PATH)
+        wdir.erase(0, 4);
+    if (!wdir.empty() && wdir.back() != L'\\')
+        wdir.push_back(L'\\');
+    wdir += L"crash.log";
+
+    const size_t n = std::min(wdir.size(), std::size(g_crashLogPath) - 1);
+    std::wmemcpy(g_crashLogPath, wdir.data(), n);
+    g_crashLogPath[n] = L'\0';
+
+    ::SetUnhandledExceptionFilter(ffsUnhandledExceptionFilter);
+}
+
 #endif

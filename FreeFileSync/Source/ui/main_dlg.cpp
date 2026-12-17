@@ -66,7 +66,7 @@ namespace
 const size_t EXT_APP_MASS_INVOKE_THRESHOLD = 10; //more is likely a user mistake (Explorer uses limit of 15)
 const size_t EXT_APP_MAX_TOTAL_WAIT_TIME_MS = 1000;
 
-const int TOP_BUTTON_OPTIMAL_WIDTH_DIP = 155;
+const int TOP_BUTTON_OPTIMAL_WIDTH_DIP = 135;
 constexpr std::chrono::milliseconds LAST_USED_CFG_EXISTENCE_CHECK_TIME_MAX(500);
 constexpr std::chrono::milliseconds FILE_GRID_POST_UPDATE_DELAY(400);
 
@@ -110,66 +110,33 @@ wxColor getColorAuiPanelCaptionBackGradient() { return ext::ui_modernizer::isDar
 wxImage generateFilterPillImage(const wxString& label, int itemCount, const wxFont& baseFont, const wxColor& accentCol, bool pressed)
 {
     const bool dark = ext::ui_modernizer::isDarkTheme();
-    const wxString countStr = formatNumber(itemCount);
-    const wxFont labelFont = pressed ? baseFont.Bold() : baseFont;
-    const wxFont countFont = baseFont.Bold();
+    const wxColor fillCol   = pressed ? accentCol : ext::ui_modernizer::getSurfaceSubtle();
+    const wxColor borderCol = pressed ? accentCol : ext::ui_modernizer::getBorderColor();
+    const wxColor textCol   = pressed
+        ? (relativeLuminance(fillCol) < 0.45 ? wxColor{0xff, 0xff, 0xff} : wxColor{0x12, 0x16, 0x1f})
+        : ext::ui_modernizer::getTextMuted();
 
-    wxMemoryDC probeDc;
-    setScaleFactor(probeDc, getScreenDpiScale());
-    probeDc.SetFont(labelFont);
-    const wxSize labelSz = probeDc.GetTextExtent(label);
-    probeDc.SetFont(countFont);
-    const wxSize countSz = probeDc.GetTextExtent(countStr);
+    const wxColor chipBg = pressed
+        ? (dark ? wxColor{0x0f, 0x13, 0x1a} : wxColor{0xff, 0xff, 0xff})
+        : ext::ui_modernizer::getSurfaceCanvas();
+    const wxColor chipFg = pressed
+        ? (dark ? wxColor{0xf0, 0xf4, 0xfc} : wxColor{0x16, 0x1b, 0x26})
+        : ext::ui_modernizer::getTextMuted();
 
-    const int padX     = dipToWxsize(8);
-    const int gapX     = dipToWxsize(6);
-    const int countPad = dipToWxsize(5);
-    const int pillH    = std::max(std::max(labelSz.y, countSz.y) + dipToWxsize(8), dipToWxsize(24));
-    const int countW   = countSz.x + 2 * countPad;
-    const int pillW    = padX + labelSz.x + gapX + countW + padX;
+    wxImage imgLabel = createImageFromText(label, pressed ? baseFont.Bold() : baseFont, textCol);
+    wxImage imgCount = createImageFromText(formatNumber(itemCount), baseFont.Bold(), chipFg);
+    if (!imgLabel.IsOk() || !imgCount.IsOk())
+        return rectangleImage({dipToScreen(48), dipToScreen(22)}, fillCol, borderCol, dipToScreen(1));
 
-    wxBitmap bmp(wxsizeToScreen(pillW), wxsizeToScreen(pillH));
-    bmp.SetScaleFactor(getScreenDpiScale());
-    {
-        wxMemoryDC dc(bmp);
-        const wxColor canvasBg = ext::ui_modernizer::getSurfaceCanvas();
-        dc.SetBackground(wxBrush(canvasBg));
-        dc.Clear();
+    const wxSize chipSz = imgCount.GetSize() + wxSize(dipToScreen(10), dipToScreen(4));
+    wxImage imgChip = layOver(rectangleImage(chipSz, chipBg), imgCount, wxALIGN_CENTER);
 
-        const wxColor fillCol   = pressed ? accentCol : ext::ui_modernizer::getSurfaceSubtle();
-        const wxColor borderCol = pressed ? accentCol : ext::ui_modernizer::getBorderColor();
-        const wxColor textCol   = pressed
-            ? (relativeLuminance(fillCol) < 0.45 ? wxColor{0xff, 0xff, 0xff} : wxColor{0x12, 0x16, 0x1f})
-            : ext::ui_modernizer::getTextMuted();
+    wxImage imgContent = stackImages(imgLabel, imgChip, ImageStackLayout::horizontal, ImageStackAlignment::center, dipToScreen(6));
+    const wxSize pillSz(imgContent.GetWidth() + dipToScreen(16),
+                        std::max(imgContent.GetHeight() + dipToScreen(8), dipToScreen(24)));
 
-        dc.SetPen(wxPen(borderCol, dipToWxsize(1)));
-        dc.SetBrush(wxBrush(fillCol));
-        dc.DrawRoundedRectangle(0, 0, pillW, pillH, dipToWxsize(4));
-
-        dc.SetFont(labelFont);
-        dc.SetTextForeground(textCol);
-        dc.DrawText(label, padX, (pillH - labelSz.y) / 2);
-
-        // Subtle inner count chip
-        const int chipX = padX + labelSz.x + gapX;
-        const int chipH = std::max(countSz.y + dipToWxsize(2), pillH - dipToWxsize(6));
-        const int chipY = (pillH - chipH) / 2;
-        const wxColor chipBg = pressed
-            ? (dark ? wxColor{0x0f, 0x13, 0x1a} : wxColor{0xff, 0xff, 0xff})
-            : canvasBg;
-        const wxColor chipFg = pressed
-            ? (dark ? wxColor{0xf0, 0xf4, 0xfc} : wxColor{0x16, 0x1b, 0x26})
-            : ext::ui_modernizer::getTextMuted();
-
-        dc.SetPen(*wxTRANSPARENT_PEN);
-        dc.SetBrush(wxBrush(chipBg));
-        dc.DrawRoundedRectangle(chipX, chipY, countW, chipH, dipToWxsize(3));
-
-        dc.SetFont(countFont);
-        dc.SetTextForeground(chipFg);
-        dc.DrawText(countStr, chipX + (countW - countSz.x) / 2, chipY + (chipH - countSz.y) / 2);
-    }
-    return bmp.ConvertToImage();
+    wxImage imgPill = rectangleImage(pillSz, fillCol, borderCol, dipToScreen(1));
+    return layOver(imgPill, imgContent, wxALIGN_CENTER);
 }
 
 wxColor getColorFlashStatusInfo()
@@ -907,12 +874,12 @@ MainDialog::MainDialog(const FfsGuiConfig& guiCfg, const std::vector<Zstring>& c
         wxStaticText* portableBadge = nullptr;
         if (ext::isPortableMode())
         {
-            portableBadge = new wxStaticText(m_panelTopButtons, wxID_ANY, wxT("  Portable  "),
+            portableBadge = new wxStaticText(m_panelTopButtons, wxID_ANY, wxT(" Portable "),
                                              wxDefaultPosition, wxDefaultSize, wxBORDER_NONE);
             portableBadge->SetName(wxT("ffs_accent_badge"));
             portableBadge->SetFont(wxNORMAL_FONT->Bold());
             portableBadge->SetToolTip(_("Running in self-contained Portable Mode (Data/ directory)"));
-            utilSizer->Add(portableBadge, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, dipToWxsize(6));
+            utilSizer->Add(portableBadge, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, dipToWxsize(4));
         }
 
         auto* btnRealTimeSync = new wxButton(m_panelTopButtons, wxID_ANY, wxT("RealTimeSync"),
@@ -932,7 +899,7 @@ MainDialog::MainDialog(const FfsGuiConfig& guiCfg, const std::vector<Zstring>& c
             else
                 wxExecute(rtsName, wxEXEC_ASYNC);
         });
-        utilSizer->Add(btnRealTimeSync, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, dipToWxsize(6));
+        utilSizer->Add(btnRealTimeSync, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, dipToWxsize(4));
 
         auto* btnThemeToggle = new wxButton(m_panelTopButtons, wxID_ANY, wxEmptyString,
                                             wxDefaultPosition, wxDefaultSize, wxBU_EXACTFIT);
@@ -941,7 +908,7 @@ MainDialog::MainDialog(const FfsGuiConfig& guiCfg, const std::vector<Zstring>& c
         auto syncHeaderThemeControls = [this, portableBadge, btnThemeToggle]()
         {
             const bool dark = ext::ui_modernizer::isDarkTheme();
-            btnThemeToggle->SetLabel(dark ? wxString(L"☀ Light") : wxString(L"☾ Dark"));
+            btnThemeToggle->SetLabel(dark ? wxString(L"☀") : wxString(L"☾"));
             if (portableBadge)
             {
                 portableBadge->SetBackgroundColour(dark ? wxColor{0x1d, 0x35, 0x57} : wxColor{0xdc, 0xeb, 0xff});
@@ -975,7 +942,7 @@ MainDialog::MainDialog(const FfsGuiConfig& guiCfg, const std::vector<Zstring>& c
         });
         utilSizer->Add(btnThemeToggle, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, dipToWxsize(4));
 
-        topOuterSizer->Add(utilSizer, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, dipToWxsize(8));
+        topOuterSizer->Add(utilSizer, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, dipToWxsize(4));
     }
 
     //set comparison button label tentatively for m_panelTopButtons to receive final height:

@@ -622,15 +622,70 @@ index 268bf97..bcd9021 100644
          event.Skip();
      }
 diff --git a/FreeFileSync/Source/ui/file_view.cpp b/FreeFileSync/Source/ui/file_view.cpp
-index 37e8229..ef0f195 100644
+index 37e8229..51688b1 100644
 --- a/FreeFileSync/Source/ui/file_view.cpp
 +++ b/FreeFileSync/Source/ui/file_view.cpp
-@@ -71,61 +71,171 @@ FileView::FileView(FolderComparison& folderCmp)
+@@ -14,18 +14,45 @@ using namespace fff;
+ 
+ namespace
+ {
+-void serializeHierarchy(ContainerObject& conObj, std::vector<std::weak_ptr<FileSystemObject>>& output)
++void serializeHierarchy(ContainerObject& rootObj, std::vector<std::weak_ptr<FileSystemObject>>& output)
+ {
+-    for (FilePair& file : conObj.files())
+-        output.push_back(file.weak_from_this());
++    // Iterative DFS preserves exact pre-order traversal while eliminating stack overflow on deep trees
++    struct Frame
++    {
++        ContainerObject* con = nullptr;
++        bool             itemsAdded = false;
++        size_t           nextSubfolder = 0;
++        std::vector<FolderPair*> subfolders;
++    };
+ 
+-    for (SymlinkPair& symlink : conObj.symlinks())
+-        output.push_back(symlink.weak_from_this());
++    std::vector<Frame> stack;
++    stack.reserve(64);
++    stack.push_back({&rootObj, false, 0, {}});
+ 
+-    for (FolderPair& folder : conObj.subfolders())
++    while (!stack.empty())
+     {
+-        output.push_back(folder.weak_from_this());
+-        serializeHierarchy(folder, output); //add recursion here to list sub-objects directly below parent!
++        Frame& cur = stack.back();
++        if (!cur.itemsAdded)
++        {
++            cur.itemsAdded = true;
++            for (FilePair& file : cur.con->files())
++                output.push_back(file.weak_from_this());
++
++            for (SymlinkPair& symlink : cur.con->symlinks())
++                output.push_back(symlink.weak_from_this());
++
++            for (FolderPair& folder : cur.con->subfolders())
++                cur.subfolders.push_back(&folder);
++        }
++
++        if (cur.nextSubfolder < cur.subfolders.size())
++        {
++            FolderPair* sub = cur.subfolders[cur.nextSubfolder++];
++            output.push_back(sub->weak_from_this());
++            stack.push_back({sub, false, 0, {}});
++        }
++        else
++            stack.pop_back();
+     }
+ 
+ #if  0
+@@ -71,61 +98,177 @@ FileView::FileView(FolderComparison& folderCmp)
  
  template <class Predicate>
  void FileView::updateView(Predicate pred)
 +{
 +    filteredRef_.clear();
++    filteredRef_.reserve(sortedRef_.size());
 +    for (const std::weak_ptr<FileSystemObject>& objRef : sortedRef_)
 +        if (const FileSystemObject* fsObj = objRef.lock().get())
 +            if (pred(*fsObj))
@@ -647,6 +702,10 @@ index 37e8229..ef0f195 100644
      rowPositions_          .clear();
      rowPositionsFirstChild_.clear();
 +    collapsedSummaries_    .clear();
++
++    const bool hasCollapsed = !collapsedGroups_.empty();
++    viewRef_     .reserve(filteredRef_.size());
++    rowPositions_.reserve(filteredRef_.size());
  
      static uint64_t globalViewUpdateId;
      viewUpdateId_ = ++globalViewUpdateId;
@@ -708,7 +767,7 @@ index 37e8229..ef0f195 100644
 +            {
 +                const ContainerObject& parent = fsObj2->parent();
 +                parentsBuf.push_back(&parent);
-+                if (collapsedGroups_.contains(&parent))
++                if (hasCollapsed && collapsedGroups_.contains(&parent))
 +                    collapsedAnc = &parent; // keep outermost collapsed ancestor
 +
 +                fsObj2 = dynamic_cast<const FolderPair*>(&parent);
@@ -723,8 +782,9 @@ index 37e8229..ef0f195 100644
 +                    continue; // hidden under collapsed folder header
 +                collapsedHeaderShown.insert(collapsedAnc);
 +            }
-+            else if (const auto folder = dynamic_cast<const FolderPair*>(fsObj);
-+                     folder && collapsedGroups_.contains(folder))
++            else if (hasCollapsed)
++                if (const auto folder = dynamic_cast<const FolderPair*>(fsObj);
++                    folder && collapsedGroups_.contains(folder))
 +            {
 +                collapsedHeaderShown.insert(folder);
 +            }
@@ -742,11 +802,6 @@ index 37e8229..ef0f195 100644
 +
 +            //------ save info to aggregate rows by parent folders ------
 +            if (const auto folder = dynamic_cast<const FolderPair*>(fsObj))
-+            {
-+                groupStartObj = folder;
-+                groupDetails_.push_back({row});
-+            }
-+            else if (&fsObj->parent() != groupStartObj)
              {
 -                const size_t row = viewRef_.size();
 -
@@ -785,9 +840,14 @@ index 37e8229..ef0f195 100644
 -                const size_t groupIdx = groupDetails_.size() - 1;
 -                //-----------------------------------------------------------
 -                viewRef_.push_back({objRef, groupIdx});
-+                groupStartObj = &fsObj->parent();
++                groupStartObj = folder;
 +                groupDetails_.push_back({row});
              }
++            else if (&fsObj->parent() != groupStartObj)
++            {
++                groupStartObj = &fsObj->parent();
++                groupDetails_.push_back({row});
++            }
 +            assert(!groupDetails_.empty());
 +            const size_t groupIdx = groupDetails_.size() - 1;
 +            //-----------------------------------------------------------
@@ -836,7 +896,7 @@ index 37e8229..ef0f195 100644
  }
  
  
-@@ -359,6 +469,8 @@ void FileView::removeInvalidRows()
+@@ -359,6 +502,8 @@ void FileView::removeInvalidRows()
      //remove rows that have been deleted meanwhile
      std::erase_if(sortedRef_, [&](const std::weak_ptr<FileSystemObject>& objRef) { return objRef.expired(); });
  
@@ -845,7 +905,7 @@ index 37e8229..ef0f195 100644
      viewRef_               .clear();
      groupDetails_          .clear();
      rowPositions_          .clear();
-@@ -775,6 +887,8 @@ struct LessSyncDirection
+@@ -775,6 +920,8 @@ struct LessSyncDirection
  
  void FileView::sortView(ColumnTypeRim type, ItemPathFormat pathFmt, bool onLeft, bool ascending)
  {
@@ -854,7 +914,7 @@ index 37e8229..ef0f195 100644
      viewRef_               .clear();
      groupDetails_          .clear();
      rowPositions_          .clear();
-@@ -833,6 +947,8 @@ void FileView::sortView(ColumnTypeRim type, ItemPathFormat pathFmt, bool onLeft,
+@@ -833,6 +980,8 @@ void FileView::sortView(ColumnTypeRim type, ItemPathFormat pathFmt, bool onLeft,
  
  void FileView::sortView(ColumnTypeCenter type, bool ascending)
  {
@@ -917,7 +977,7 @@ index ddaf6c6..ad11a82 100644
      /*             /|\
                      | (applyFilterBy...)      */
 diff --git a/FreeFileSync/Source/ui/main_dlg.cpp b/FreeFileSync/Source/ui/main_dlg.cpp
-index 3d2582c..ff92cd8 100644
+index 3d2582c..c44bb30 100644
 --- a/FreeFileSync/Source/ui/main_dlg.cpp
 +++ b/FreeFileSync/Source/ui/main_dlg.cpp
 @@ -43,6 +43,12 @@
@@ -938,23 +998,22 @@ index 3d2582c..ff92cd8 100644
  const size_t EXT_APP_MAX_TOTAL_WAIT_TIME_MS = 1000;
  
 -const int TOP_BUTTON_OPTIMAL_WIDTH_DIP = 170;
-+const int TOP_BUTTON_OPTIMAL_WIDTH_DIP = 155;
++const int TOP_BUTTON_OPTIMAL_WIDTH_DIP = 135;
  constexpr std::chrono::milliseconds LAST_USED_CFG_EXISTENCE_CHECK_TIME_MAX(500);
  constexpr std::chrono::milliseconds FILE_GRID_POST_UPDATE_DELAY(400);
  
-@@ -94,12 +100,77 @@ bool containsFileItemMacro(const Zstring& commandLinePhrase)
+@@ -94,12 +100,44 @@ bool containsFileItemMacro(const Zstring& commandLinePhrase)
  }
  
  //let's NOT create wxWidgets objects statically:
 -wxColor getColorHighlightCompareButton() { return wxSystemSettings::GetAppearance().IsDark() ? wxColor{0, 0, 0x80} : wxColor{236, 236, 255}; } //dark + light blue
 -wxColor getColorHighlightSyncButton   () { return wxSystemSettings::GetAppearance().IsDark() ? wxColor{0, 0x40, 0} : wxColor{230, 255, 215}; } //dark + light green
--
++wxColor getColorHighlightCompareButton() { return ext::ui_modernizer::isDarkTheme() ? wxColor{0x19, 0x57, 0xb8} : wxColor{0xd8, 0xe8, 0xff}; } //fluent cobalt
++wxColor getColorHighlightSyncButton   () { return ext::ui_modernizer::isDarkTheme() ? wxColor{0x15, 0x6f, 0x43} : wxColor{0xd5, 0xf2, 0xe1}; } //fluent emerald
+ 
 -wxColor getColorAuiPanelCaptionText()         { return wxSystemSettings::GetAppearance().IsDark() ? 0xdadada : 0xffffff; }
 -wxColor getColorAuiPanelCaptionBack()         { return wxSystemSettings::GetAppearance().IsDark() ? wxColor{0, 0x4f, 0x8e} : wxColor{51, 147, 223}; } //dark + medium blue
 -wxColor getColorAuiPanelCaptionBackGradient() { return wxSystemSettings::GetAppearance().IsDark() ? wxColor{0, 0x3d, 0x6e} : wxColor{ 0, 120, 215}; } //dark + medium blue
-+wxColor getColorHighlightCompareButton() { return ext::ui_modernizer::isDarkTheme() ? wxColor{0x19, 0x57, 0xb8} : wxColor{0xd8, 0xe8, 0xff}; } //fluent cobalt
-+wxColor getColorHighlightSyncButton   () { return ext::ui_modernizer::isDarkTheme() ? wxColor{0x15, 0x6f, 0x43} : wxColor{0xd5, 0xf2, 0xe1}; } //fluent emerald
-+
 +wxColor getColorAuiPanelCaptionText()         { return ext::ui_modernizer::isDarkTheme() ? wxColor{0xc4, 0xcc, 0xdc} : wxColor{0x2b, 0x34, 0x45}; }
 +wxColor getColorAuiPanelCaptionBack()         { return ext::ui_modernizer::isDarkTheme() ? wxColor{0x21, 0x26, 0x32} : wxColor{0xe5, 0xeb, 0xf3}; }
 +wxColor getColorAuiPanelCaptionBackGradient() { return ext::ui_modernizer::isDarkTheme() ? wxColor{0x1b, 0x20, 0x2a} : wxColor{0xdc, 0xe4, 0xef}; }
@@ -962,71 +1021,38 @@ index 3d2582c..ff92cd8 100644
 +wxImage generateFilterPillImage(const wxString& label, int itemCount, const wxFont& baseFont, const wxColor& accentCol, bool pressed)
 +{
 +    const bool dark = ext::ui_modernizer::isDarkTheme();
-+    const wxString countStr = formatNumber(itemCount);
-+    const wxFont labelFont = pressed ? baseFont.Bold() : baseFont;
-+    const wxFont countFont = baseFont.Bold();
++    const wxColor fillCol   = pressed ? accentCol : ext::ui_modernizer::getSurfaceSubtle();
++    const wxColor borderCol = pressed ? accentCol : ext::ui_modernizer::getBorderColor();
++    const wxColor textCol   = pressed
++        ? (relativeLuminance(fillCol) < 0.45 ? wxColor{0xff, 0xff, 0xff} : wxColor{0x12, 0x16, 0x1f})
++        : ext::ui_modernizer::getTextMuted();
 +
-+    wxMemoryDC probeDc;
-+    setScaleFactor(probeDc, getScreenDpiScale());
-+    probeDc.SetFont(labelFont);
-+    const wxSize labelSz = probeDc.GetTextExtent(label);
-+    probeDc.SetFont(countFont);
-+    const wxSize countSz = probeDc.GetTextExtent(countStr);
++    const wxColor chipBg = pressed
++        ? (dark ? wxColor{0x0f, 0x13, 0x1a} : wxColor{0xff, 0xff, 0xff})
++        : ext::ui_modernizer::getSurfaceCanvas();
++    const wxColor chipFg = pressed
++        ? (dark ? wxColor{0xf0, 0xf4, 0xfc} : wxColor{0x16, 0x1b, 0x26})
++        : ext::ui_modernizer::getTextMuted();
 +
-+    const int padX     = dipToWxsize(8);
-+    const int gapX     = dipToWxsize(6);
-+    const int countPad = dipToWxsize(5);
-+    const int pillH    = std::max(std::max(labelSz.y, countSz.y) + dipToWxsize(8), dipToWxsize(24));
-+    const int countW   = countSz.x + 2 * countPad;
-+    const int pillW    = padX + labelSz.x + gapX + countW + padX;
++    wxImage imgLabel = createImageFromText(label, pressed ? baseFont.Bold() : baseFont, textCol);
++    wxImage imgCount = createImageFromText(formatNumber(itemCount), baseFont.Bold(), chipFg);
++    if (!imgLabel.IsOk() || !imgCount.IsOk())
++        return rectangleImage({dipToScreen(48), dipToScreen(22)}, fillCol, borderCol, dipToScreen(1));
 +
-+    wxBitmap bmp(wxsizeToScreen(pillW), wxsizeToScreen(pillH));
-+    bmp.SetScaleFactor(getScreenDpiScale());
-+    {
-+        wxMemoryDC dc(bmp);
-+        const wxColor canvasBg = ext::ui_modernizer::getSurfaceCanvas();
-+        dc.SetBackground(wxBrush(canvasBg));
-+        dc.Clear();
++    const wxSize chipSz = imgCount.GetSize() + wxSize(dipToScreen(10), dipToScreen(4));
++    wxImage imgChip = layOver(rectangleImage(chipSz, chipBg), imgCount, wxALIGN_CENTER);
 +
-+        const wxColor fillCol   = pressed ? accentCol : ext::ui_modernizer::getSurfaceSubtle();
-+        const wxColor borderCol = pressed ? accentCol : ext::ui_modernizer::getBorderColor();
-+        const wxColor textCol   = pressed
-+            ? (relativeLuminance(fillCol) < 0.45 ? wxColor{0xff, 0xff, 0xff} : wxColor{0x12, 0x16, 0x1f})
-+            : ext::ui_modernizer::getTextMuted();
++    wxImage imgContent = stackImages(imgLabel, imgChip, ImageStackLayout::horizontal, ImageStackAlignment::center, dipToScreen(6));
++    const wxSize pillSz(imgContent.GetWidth() + dipToScreen(16),
++                        std::max(imgContent.GetHeight() + dipToScreen(8), dipToScreen(24)));
 +
-+        dc.SetPen(wxPen(borderCol, dipToWxsize(1)));
-+        dc.SetBrush(wxBrush(fillCol));
-+        dc.DrawRoundedRectangle(0, 0, pillW, pillH, dipToWxsize(4));
-+
-+        dc.SetFont(labelFont);
-+        dc.SetTextForeground(textCol);
-+        dc.DrawText(label, padX, (pillH - labelSz.y) / 2);
-+
-+        // Subtle inner count chip
-+        const int chipX = padX + labelSz.x + gapX;
-+        const int chipH = std::max(countSz.y + dipToWxsize(2), pillH - dipToWxsize(6));
-+        const int chipY = (pillH - chipH) / 2;
-+        const wxColor chipBg = pressed
-+            ? (dark ? wxColor{0x0f, 0x13, 0x1a} : wxColor{0xff, 0xff, 0xff})
-+            : canvasBg;
-+        const wxColor chipFg = pressed
-+            ? (dark ? wxColor{0xf0, 0xf4, 0xfc} : wxColor{0x16, 0x1b, 0x26})
-+            : ext::ui_modernizer::getTextMuted();
-+
-+        dc.SetPen(*wxTRANSPARENT_PEN);
-+        dc.SetBrush(wxBrush(chipBg));
-+        dc.DrawRoundedRectangle(chipX, chipY, countW, chipH, dipToWxsize(3));
-+
-+        dc.SetFont(countFont);
-+        dc.SetTextForeground(chipFg);
-+        dc.DrawText(countStr, chipX + (countW - countSz.x) / 2, chipY + (chipH - countSz.y) / 2);
-+    }
-+    return bmp.ConvertToImage();
++    wxImage imgPill = rectangleImage(pillSz, fillCol, borderCol, dipToScreen(1));
++    return layOver(imgPill, imgContent, wxALIGN_CENTER);
 +}
  
  wxColor getColorFlashStatusInfo()
  {
-@@ -682,9 +753,9 @@ MainDialog::MainDialog(const FfsGuiConfig& guiCfg, const std::vector<Zstring>& c
+@@ -682,9 +720,9 @@ MainDialog::MainDialog(const FfsGuiConfig& guiCfg, const std::vector<Zstring>& c
      m_splitterMain->setupWindows(m_gridMainL, m_gridMainC, m_gridMainR);
  
  
@@ -1039,7 +1065,7 @@ index 3d2582c..ff92cd8 100644
  
      SetIcons(getFfsIcon()); //set application icon
  
-@@ -827,6 +898,86 @@ MainDialog::MainDialog(const FfsGuiConfig& guiCfg, const std::vector<Zstring>& c
+@@ -827,6 +865,86 @@ MainDialog::MainDialog(const FfsGuiConfig& guiCfg, const std::vector<Zstring>& c
      auiMgr_.AddPane(m_panelCenter,
                      wxAuiPaneInfo().Name(L"CenterPanel").CenterPane().PaneBorder(false));
  
@@ -1052,12 +1078,12 @@ index 3d2582c..ff92cd8 100644
 +        wxStaticText* portableBadge = nullptr;
 +        if (ext::isPortableMode())
 +        {
-+            portableBadge = new wxStaticText(m_panelTopButtons, wxID_ANY, wxT("  Portable  "),
++            portableBadge = new wxStaticText(m_panelTopButtons, wxID_ANY, wxT(" Portable "),
 +                                             wxDefaultPosition, wxDefaultSize, wxBORDER_NONE);
 +            portableBadge->SetName(wxT("ffs_accent_badge"));
 +            portableBadge->SetFont(wxNORMAL_FONT->Bold());
 +            portableBadge->SetToolTip(_("Running in self-contained Portable Mode (Data/ directory)"));
-+            utilSizer->Add(portableBadge, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, dipToWxsize(6));
++            utilSizer->Add(portableBadge, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, dipToWxsize(4));
 +        }
 +
 +        auto* btnRealTimeSync = new wxButton(m_panelTopButtons, wxID_ANY, wxT("RealTimeSync"),
@@ -1077,7 +1103,7 @@ index 3d2582c..ff92cd8 100644
 +            else
 +                wxExecute(rtsName, wxEXEC_ASYNC);
 +        });
-+        utilSizer->Add(btnRealTimeSync, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, dipToWxsize(6));
++        utilSizer->Add(btnRealTimeSync, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, dipToWxsize(4));
 +
 +        auto* btnThemeToggle = new wxButton(m_panelTopButtons, wxID_ANY, wxEmptyString,
 +                                            wxDefaultPosition, wxDefaultSize, wxBU_EXACTFIT);
@@ -1086,7 +1112,7 @@ index 3d2582c..ff92cd8 100644
 +        auto syncHeaderThemeControls = [this, portableBadge, btnThemeToggle]()
 +        {
 +            const bool dark = ext::ui_modernizer::isDarkTheme();
-+            btnThemeToggle->SetLabel(dark ? wxString(L"☀ Light") : wxString(L"☾ Dark"));
++            btnThemeToggle->SetLabel(dark ? wxString(L"☀") : wxString(L"☾"));
 +            if (portableBadge)
 +            {
 +                portableBadge->SetBackgroundColour(dark ? wxColor{0x1d, 0x35, 0x57} : wxColor{0xdc, 0xeb, 0xff});
@@ -1120,13 +1146,13 @@ index 3d2582c..ff92cd8 100644
 +        });
 +        utilSizer->Add(btnThemeToggle, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, dipToWxsize(4));
 +
-+        topOuterSizer->Add(utilSizer, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, dipToWxsize(8));
++        topOuterSizer->Add(utilSizer, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, dipToWxsize(4));
 +    }
 +
      //set comparison button label tentatively for m_panelTopButtons to receive final height:
      updateTopButton(*m_buttonCompare, loadImage("compare"), getVariantName(CompareVariant::timeSize), "cmp_time", nullptr /*extraIconName*/, wxNullColour);
      m_panelTopButtons->GetSizer()->SetSizeHints(m_panelTopButtons); //~=Fit() + SetMinSize()
-@@ -2917,6 +3068,18 @@ void MainDialog::onGridContextRim(const std::vector<FileSystemObject*>& selectio
+@@ -2917,6 +3035,18 @@ void MainDialog::onGridContextRim(const std::vector<FileSystemObject*>& selectio
  
      menu.addItem(_("&Delete") + L"\t(Shift+)Del", [&] { deleteSelectedFiles(selectionL, selectionR, true /*moveToRecycler*/); }, imgTrashSmall_, itemsSelected > 0);
  
@@ -1145,7 +1171,7 @@ index 3d2582c..ff92cd8 100644
      menu.popup(leftSide ? *m_gridMainL : *m_gridMainR, mousePos);
  }
  
-@@ -5523,7 +5686,7 @@ void MainDialog::swapSides()
+@@ -5523,7 +5653,7 @@ void MainDialog::swapSides()
  
  void MainDialog::updateGridViewData()
  {
@@ -1154,7 +1180,7 @@ index 3d2582c..ff92cd8 100644
      {
          const bool show = itemCount > 0;
          if (show)
-@@ -5534,28 +5697,9 @@ void MainDialog::updateGridViewData()
+@@ -5534,28 +5664,9 @@ void MainDialog::updateGridViewData()
              {
                  itemCountDrawn = itemCount;
  
@@ -1186,7 +1212,7 @@ index 3d2582c..ff92cd8 100644
              }
          }
  
-@@ -5563,6 +5707,13 @@ void MainDialog::updateGridViewData()
+@@ -5563,6 +5674,13 @@ void MainDialog::updateGridViewData()
              btn.Show(show);
      };
  
@@ -1200,7 +1226,7 @@ index 3d2582c..ff92cd8 100644
      FileView::FileStats fileStatsLeft;
      FileView::FileStats fileStatsRight;
  
-@@ -5581,18 +5732,18 @@ void MainDialog::updateGridViewData()
+@@ -5581,18 +5699,18 @@ void MainDialog::updateGridViewData()
          fileStatsLeft  = viewStats.fileStatsLeft;
          fileStatsRight = viewStats.fileStatsRight;
  
@@ -1230,7 +1256,7 @@ index 3d2582c..ff92cd8 100644
  
          m_bpButtonShowLeftOnly  ->Hide();
          m_bpButtonShowRightOnly ->Hide();
-@@ -5613,10 +5764,10 @@ void MainDialog::updateGridViewData()
+@@ -5613,10 +5731,10 @@ void MainDialog::updateGridViewData()
          fileStatsLeft  = viewStats.fileStatsLeft;
          fileStatsRight = viewStats.fileStatsRight;
  
@@ -1245,7 +1271,7 @@ index 3d2582c..ff92cd8 100644
  
          m_bpButtonShowCreateLeft ->Hide();
          m_bpButtonShowCreateRight->Hide();
-@@ -5626,11 +5777,11 @@ void MainDialog::updateGridViewData()
+@@ -5626,11 +5744,11 @@ void MainDialog::updateGridViewData()
          m_bpButtonShowUpdateRight->Hide();
          m_bpButtonShowDoNothing  ->Hide();
  

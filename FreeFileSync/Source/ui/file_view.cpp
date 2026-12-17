@@ -14,18 +14,45 @@ using namespace fff;
 
 namespace
 {
-void serializeHierarchy(ContainerObject& conObj, std::vector<std::weak_ptr<FileSystemObject>>& output)
+void serializeHierarchy(ContainerObject& rootObj, std::vector<std::weak_ptr<FileSystemObject>>& output)
 {
-    for (FilePair& file : conObj.files())
-        output.push_back(file.weak_from_this());
-
-    for (SymlinkPair& symlink : conObj.symlinks())
-        output.push_back(symlink.weak_from_this());
-
-    for (FolderPair& folder : conObj.subfolders())
+    // Iterative DFS preserves exact pre-order traversal while eliminating stack overflow on deep trees
+    struct Frame
     {
-        output.push_back(folder.weak_from_this());
-        serializeHierarchy(folder, output); //add recursion here to list sub-objects directly below parent!
+        ContainerObject* con = nullptr;
+        bool             itemsAdded = false;
+        size_t           nextSubfolder = 0;
+        std::vector<FolderPair*> subfolders;
+    };
+
+    std::vector<Frame> stack;
+    stack.reserve(64);
+    stack.push_back({&rootObj, false, 0, {}});
+
+    while (!stack.empty())
+    {
+        Frame& cur = stack.back();
+        if (!cur.itemsAdded)
+        {
+            cur.itemsAdded = true;
+            for (FilePair& file : cur.con->files())
+                output.push_back(file.weak_from_this());
+
+            for (SymlinkPair& symlink : cur.con->symlinks())
+                output.push_back(symlink.weak_from_this());
+
+            for (FolderPair& folder : cur.con->subfolders())
+                cur.subfolders.push_back(&folder);
+        }
+
+        if (cur.nextSubfolder < cur.subfolders.size())
+        {
+            FolderPair* sub = cur.subfolders[cur.nextSubfolder++];
+            output.push_back(sub->weak_from_this());
+            stack.push_back({sub, false, 0, {}});
+        }
+        else
+            stack.pop_back();
     }
 
 #if  0
@@ -73,6 +100,7 @@ template <class Predicate>
 void FileView::updateView(Predicate pred)
 {
     filteredRef_.clear();
+    filteredRef_.reserve(sortedRef_.size());
     for (const std::weak_ptr<FileSystemObject>& objRef : sortedRef_)
         if (const FileSystemObject* fsObj = objRef.lock().get())
             if (pred(*fsObj))
@@ -89,6 +117,10 @@ void FileView::rebuildVisibleRows()
     rowPositions_          .clear();
     rowPositionsFirstChild_.clear();
     collapsedSummaries_    .clear();
+
+    const bool hasCollapsed = !collapsedGroups_.empty();
+    viewRef_     .reserve(filteredRef_.size());
+    rowPositions_.reserve(filteredRef_.size());
 
     static uint64_t globalViewUpdateId;
     viewUpdateId_ = ++globalViewUpdateId;
@@ -148,7 +180,7 @@ void FileView::rebuildVisibleRows()
             {
                 const ContainerObject& parent = fsObj2->parent();
                 parentsBuf.push_back(&parent);
-                if (collapsedGroups_.contains(&parent))
+                if (hasCollapsed && collapsedGroups_.contains(&parent))
                     collapsedAnc = &parent; // keep outermost collapsed ancestor
 
                 fsObj2 = dynamic_cast<const FolderPair*>(&parent);
@@ -163,8 +195,9 @@ void FileView::rebuildVisibleRows()
                     continue; // hidden under collapsed folder header
                 collapsedHeaderShown.insert(collapsedAnc);
             }
-            else if (const auto folder = dynamic_cast<const FolderPair*>(fsObj);
-                     folder && collapsedGroups_.contains(folder))
+            else if (hasCollapsed)
+                if (const auto folder = dynamic_cast<const FolderPair*>(fsObj);
+                    folder && collapsedGroups_.contains(folder))
             {
                 collapsedHeaderShown.insert(folder);
             }
