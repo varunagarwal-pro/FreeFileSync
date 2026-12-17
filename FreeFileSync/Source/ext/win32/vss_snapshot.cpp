@@ -41,7 +41,7 @@ std::wstring extractDriveRoot(const std::wstring& normalizedPath)
     if (normalizedPath.size() >= 3 &&
         std::iswalpha(normalizedPath[0]) &&
         normalizedPath[1] == L':' &&
-        (normalizedPath[2] == L'\\' || normalizedPath[2] == L'/'))
+        normalizedPath[2] == L'\\')
     {
         std::wstring root;
         root.push_back(static_cast<wchar_t>(std::towupper(normalizedPath[0])));
@@ -88,9 +88,8 @@ ext::win32::VssSnapshotManager& ext::win32::VssSnapshotManager::instance()
 
 ext::win32::VssSnapshotManager::~VssSnapshotManager()
 {
-    // Guard against COM/WMI deadlock during late CRT/DLL teardown
-    try { releaseAllSnapshots(); }
-    catch (...) {}
+    // Do NOT invoke COM/WMI calls during late static/CRT teardown (loader-lock / RPC deadlock hazard).
+    // Call releaseAllSnapshots() explicitly before process exit when cleanup is needed.
 }
 
 bool ext::win32::VssSnapshotManager::isProcessElevated()
@@ -219,27 +218,58 @@ std::optional<std::wstring> ext::win32::VssSnapshotManager::resolveShadowPath(co
     if (root.empty())
         return std::nullopt; // VSS applies to local NTFS/ReFS volumes only
 
-    std::lock_guard lk(mtx_);
-    auto it = volumeCache_.find(root);
-    if (it == volumeCache_.end())
-    {
-        auto created = createVolumeSnapshot(root);
-        if (!created)
-            return std::nullopt;
-        it = volumeCache_.emplace(root, std::move(*created)).first;
-    }
-
     // plain is "C:\dir\file.dat"; strip "C:" -> "\dir\file.dat"
     const std::wstring relWithSlash = plain.substr(2);
-    return it->second.deviceObject + relWithSlash;
+
+    std::optional<SnapshotEntry> cached;
+    {
+        std::lock_guard lk(mtx_);
+        if (auto it = volumeCache_.find(root); it != volumeCache_.end())
+            cached = it->second;
+    }
+
+    // Verify cached shadow copy is still alive (Windows may evict it under low disk space or vssadmin)
+    if (cached)
+    {
+        const std::wstring probeRoot = cached->deviceObject + L"\\";
+        if (::GetFileAttributesW(probeRoot.c_str()) != INVALID_FILE_ATTRIBUTES)
+            return cached->deviceObject + relWithSlash;
+
+        std::lock_guard lk(mtx_);
+        if (auto it = volumeCache_.find(root); it != volumeCache_.end() && it->second.shadowId == cached->shadowId)
+            volumeCache_.erase(it);
+    }
+
+    // Run slow COM/WMI snapshot creation OUTSIDE mtx_ so other volumes are never blocked
+    auto created = createVolumeSnapshot(root);
+    if (!created)
+        return std::nullopt;
+
+    std::optional<SnapshotEntry> duplicate;
+    std::wstring chosenDevice;
+    {
+        std::lock_guard lk(mtx_);
+        auto [it, inserted] = volumeCache_.emplace(root, *created);
+        chosenDevice = it->second.deviceObject;
+        if (!inserted)
+            duplicate = std::move(*created);
+    }
+
+    if (duplicate)
+        deleteVolumeSnapshot(duplicate->shadowId);
+
+    return chosenDevice + relWithSlash;
 }
 
 void ext::win32::VssSnapshotManager::releaseAllSnapshots()
 {
-    std::lock_guard lk(mtx_);
-    for (const auto& [vol, entry] : volumeCache_)
+    std::unordered_map<std::wstring, SnapshotEntry> toDelete;
+    {
+        std::lock_guard lk(mtx_);
+        toDelete.swap(volumeCache_);
+    }
+    for (const auto& [vol, entry] : toDelete)
         deleteVolumeSnapshot(entry.shadowId);
-    volumeCache_.clear();
 }
 
 #endif

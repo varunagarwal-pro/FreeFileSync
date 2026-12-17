@@ -111,7 +111,14 @@ bool ext::tryFastCopyFile(const Zstring& sourceFile,
             }
             else if (n == 0)
             {
-                break; // EOF
+                // Unexpected early EOF (source truncated or shrunk mid-copy)
+                if (copiedBytes < totalSize)
+                {
+                    if (copiedBytes > 0)
+                        throw FileError(replaceCpy(_("Cannot read file %x."), L"%x", fmtPath(sourceFile)), L"Unexpected end of file during copy.");
+                    return false;
+                }
+                break;
             }
             else
             {
@@ -139,7 +146,16 @@ bool ext::tryFastCopyFile(const Zstring& sourceFile,
 
                 if (r <= 0)
                 {
-                    if (r == 0) break;
+                    if (r == 0)
+                    {
+                        if (copiedBytes < totalSize)
+                        {
+                            if (copiedBytes > 0)
+                                throw FileError(replaceCpy(_("Cannot read file %x."), L"%x", fmtPath(sourceFile)), L"Unexpected end of file during copy.");
+                            return false;
+                        }
+                        break;
+                    }
                     const int ec = errno;
                     if (copiedBytes > 0)
                         throw FileError(replaceCpy(_("Cannot read file %x."), L"%x", fmtPath(sourceFile)), formatSystemError("read", ec));
@@ -185,9 +201,19 @@ bool ext::tryFastCopyFile(const Zstring& sourceFile,
         outResult.errorModTime = FileError(L"Cannot set modification time", formatSystemError("futimens", ec));
     }
 
+    // Ensure exact target permissions regardless of process umask
+    (void)::fchmod(fdDst, mode);
+
     struct stat dstStat = {};
     if (::fstat(fdDst, &dstStat) != 0)
         return false;
+
+    if (static_cast<uint64_t>(dstStat.st_size) != copiedBytes || copiedBytes < totalSize)
+    {
+        if (copiedBytes > 0)
+            throw FileError(replaceCpy(_("Cannot write file %x."), L"%x", fmtPath(targetFile)), L"Copied file size does not match source size.");
+        return false;
+    }
 
     finalized = true;
     outResult.fileSize      = static_cast<uint64_t>(dstStat.st_size);

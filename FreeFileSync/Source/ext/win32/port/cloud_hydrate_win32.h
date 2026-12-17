@@ -1,6 +1,6 @@
 // *****************************************************************************
 // * FreeFileSync Modern Portable Fork - Windows Cloud Files On-Demand Hydrate *
-// * Zone-3 Sovereign Extension (cldapi.dll dynamic load + timeout + cancel)   *
+// * Zone-3 Sovereign Extension (cldapi.dll dynamic load + stall timeout)      *
 // *****************************************************************************
 #pragma once
 
@@ -65,6 +65,14 @@ inline bool hydrateCloudPlaceholderW(const std::wstring& wPath,
     }
     ZEN_ON_SCOPE_EXIT(::CloseHandle(hEvent));
 
+    auto getAllocatedBytes = [hFile]() -> LONGLONG
+    {
+        FILE_STANDARD_INFO fsi = {};
+        if (::GetFileInformationByHandleEx(hFile, FileStandardInfo, &fsi, sizeof(fsi)))
+            return fsi.AllocationSize.QuadPart;
+        return -1;
+    };
+
     OVERLAPPED ovl = {};
     ovl.hEvent = hEvent;
 
@@ -91,13 +99,20 @@ inline bool hydrateCloudPlaceholderW(const std::wstring& wPath,
         {
             if (::CancelIoEx(hFile, &ovl) || ::GetLastError() != ERROR_NOT_FOUND)
             {
-                DWORD dummy = 0;
-                ::GetOverlappedResult(hFile, &ovl, &dummy, TRUE /*bWait*/);
+                // Bounded wait prevents hanging forever if the cloud sync filter is wedged
+                if (::WaitForSingleObject(hEvent, 2000) == WAIT_OBJECT_0)
+                {
+                    DWORD dummy = 0;
+                    ::GetOverlappedResult(hFile, &ovl, &dummy, FALSE /*bWait*/);
+                }
             }
         }
     );
 
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(90);
+    LONGLONG lastAllocBytes = getAllocatedBytes();
+    auto lastProgressTime = std::chrono::steady_clock::now();
+    constexpr auto kStallTimeout = std::chrono::seconds(90);
+
     for (;;)
     {
         const DWORD wr = ::WaitForSingleObject(hEvent, 200);
@@ -122,9 +137,15 @@ inline bool hydrateCloudPlaceholderW(const std::wstring& wPath,
         if (notifyUnbufferedIO)
             notifyUnbufferedIO(0);
 
-        if (std::chrono::steady_clock::now() >= deadline)
+        const LONGLONG curAllocBytes = getAllocatedBytes();
+        if (curAllocBytes > lastAllocBytes)
         {
-            outFailReason = L"OneDrive download timed out after 90 seconds. Check your internet connection or mark the folder \"Always keep on this device\".";
+            lastAllocBytes = curAllocBytes;
+            lastProgressTime = std::chrono::steady_clock::now();
+        }
+        else if (std::chrono::steady_clock::now() - lastProgressTime >= kStallTimeout)
+        {
+            outFailReason = L"OneDrive download stalled with no progress for 90 seconds. Check your internet connection or mark the folder \"Always keep on this device\".";
             return false;
         }
     }

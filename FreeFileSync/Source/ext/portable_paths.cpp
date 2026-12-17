@@ -1,6 +1,8 @@
 #include "portable_paths.h"
+#include <algorithm>
+#include <cctype>
 #include <cstdlib>
-#include <cstring>
+#include <string>
 #include <zen/extra_log.h>
 #include <zen/file_access.h>
 #include <zen/file_path.h>
@@ -45,8 +47,13 @@ bool ext::isPortableMode()
     {
         if (const char* envVal = std::getenv("FFS_PORTABLE"))
         {
-            if (std::strcmp(envVal, "1") == 0 || std::strcmp(envVal, "true") == 0 || std::strcmp(envVal, "TRUE") == 0)
+            std::string lower(envVal);
+            std::transform(lower.begin(), lower.end(), lower.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (lower == "1" || lower == "true" || lower == "yes" || lower == "on")
                 return true;
+            if (lower == "0" || lower == "false" || lower == "no" || lower == "off")
+                return false;
         }
 
         const Zstring exeDir      = getExeDirPath();
@@ -77,7 +84,10 @@ Zstring ext::getPortableConfigDirPath()
     static const Zstring dataDir = []() -> Zstring
     {
         const Zstring installRoot = getInstallRootPath();
-        const Zstring targetDir   = installRoot.empty() ? Zstr("Data") : appendPath(installRoot, Zstr("Data"));
+        if (installRoot.empty())
+            return Zstring(); // Never fall back to creating a relative ./Data directory in arbitrary CWD
+
+        const Zstring targetDir = appendPath(installRoot, Zstr("Data"));
         try
         {
             createDirectoryIfMissingRecursion(targetDir);

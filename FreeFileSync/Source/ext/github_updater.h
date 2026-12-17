@@ -18,18 +18,61 @@
 
 namespace ext::github_updater
 {
-constexpr const char* kReleasesLatestUrl = "https://github.com/varunagarwal-pro/FreeFileSync/releases/latest";
-constexpr const char* kReleasesApiUrl    = "https://api.github.com/repos/varunagarwal-pro/FreeFileSync/releases/latest";
+constexpr const char* kReleasesLatestUrl  = "https://github.com/varunagarwal-pro/FreeFileSync/releases/latest";
+constexpr const char* kReleasesApiUrl     = "https://api.github.com/repos/varunagarwal-pro/FreeFileSync/releases/latest";
+constexpr const char* kAllowedUrlPrefix   = "https://github.com/varunagarwal-pro/FreeFileSync/";
 
 struct ReleaseInfo
 {
     std::string  version;      // normalized dotted numeric version, e.g. "14.14" or "14.15.1"
     std::wstring releaseNotes; // unescaped release body text
-    std::wstring htmlUrl;      // release page URL
+    std::wstring htmlUrl;      // validated GitHub release page URL
 };
 
 namespace detail
 {
+inline bool parseHex4(std::string_view json, size_t pos, unsigned int& outCp)
+{
+    if (pos + 4 > json.size())
+        return false;
+    unsigned int cp = 0;
+    for (size_t k = 0; k < 4; ++k)
+    {
+        const char h = json[pos + k];
+        cp <<= 4;
+        if (h >= '0' && h <= '9')      cp |= static_cast<unsigned int>(h - '0');
+        else if (h >= 'a' && h <= 'f') cp |= static_cast<unsigned int>(h - 'a' + 10);
+        else if (h >= 'A' && h <= 'F') cp |= static_cast<unsigned int>(h - 'A' + 10);
+        else return false;
+    }
+    outCp = cp;
+    return true;
+}
+
+inline void appendUtf8(unsigned int cp, std::string& out)
+{
+    if (cp < 0x80)
+        out.push_back(static_cast<char>(cp));
+    else if (cp < 0x800)
+    {
+        out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    }
+    else if (cp < 0x10000)
+    {
+        out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    }
+    else
+    {
+        out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    }
+}
+
 inline bool decodeJsonString(std::string_view json, size_t& i, std::string& out)
 {
     if (i >= json.size() || json[i] != '"')
@@ -55,38 +98,30 @@ inline bool decodeJsonString(std::string_view json, size_t& i, std::string& out)
                 case 'r':  out.push_back('\r'); break;
                 case 't':  out.push_back('\t'); break;
                 case 'u':
-                    if (i + 4 <= json.size())
+                {
+                    unsigned int cp = 0;
+                    if (!parseHex4(json, i, cp))
+                        return false;
+                    i += 4;
+
+                    // Properly decode UTF-16 surrogate pairs (e.g. emoji in release notes)
+                    if (cp >= 0xD800 && cp <= 0xDBFF)
                     {
-                        unsigned int cp = 0;
-                        bool validHex = true;
-                        for (size_t k = 0; k < 4; ++k)
-                        {
-                            const char h = json[i + k];
-                            cp <<= 4;
-                            if (h >= '0' && h <= '9')      cp |= static_cast<unsigned int>(h - '0');
-                            else if (h >= 'a' && h <= 'f') cp |= static_cast<unsigned int>(h - 'a' + 10);
-                            else if (h >= 'A' && h <= 'F') cp |= static_cast<unsigned int>(h - 'A' + 10);
-                            else { validHex = false; break; }
-                        }
-                        if (validHex)
-                        {
-                            i += 4;
-                            if (cp < 0x80)
-                                out.push_back(static_cast<char>(cp));
-                            else if (cp < 0x800)
-                            {
-                                out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
-                                out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-                            }
-                            else
-                            {
-                                out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
-                                out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
-                                out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-                            }
-                        }
+                        if (i + 2 > json.size() || json[i] != '\\' || json[i + 1] != 'u')
+                            return false;
+                        unsigned int low = 0;
+                        if (!parseHex4(json, i + 2, low) || low < 0xDC00 || low > 0xDFFF)
+                            return false;
+                        i += 6;
+                        cp = 0x10000 + (((cp - 0xD800) << 10) | (low - 0xDC00));
                     }
+                    else if (cp >= 0xDC00 && cp <= 0xDFFF)
+                    {
+                        return false; // unexpected lone low surrogate
+                    }
+                    appendUtf8(cp, out);
                     break;
+                }
                 default:
                     out.push_back(esc);
                     break;
@@ -156,21 +191,72 @@ inline std::optional<std::string> extractJsonString(std::string_view json, std::
     return std::nullopt;
 }
 
+inline bool extractJsonBool(std::string_view json, std::string_view targetKey, bool defaultVal = false)
+{
+    int depth = 0;
+    size_t i = 0;
+    while (i < json.size())
+    {
+        const char c = json[i];
+        if (c == '{' || c == '[') { ++depth; ++i; }
+        else if (c == '}' || c == ']') { --depth; ++i; }
+        else if (c == '"')
+        {
+            std::string str;
+            if (!decodeJsonString(json, i, str))
+                return defaultVal;
+            if (depth == 1)
+            {
+                skipWhitespace(json, i);
+                if (i < json.size() && json[i] == ':')
+                {
+                    ++i;
+                    skipWhitespace(json, i);
+                    if (str == targetKey)
+                    {
+                        if (json.substr(i).starts_with("true"))  return true;
+                        if (json.substr(i).starts_with("false")) return false;
+                        return defaultVal;
+                    }
+                }
+            }
+        }
+        else
+            ++i;
+    }
+    return defaultVal;
+}
+
+inline bool isAllowedReleaseUrl(std::string_view url)
+{
+    return url.starts_with(kAllowedUrlPrefix);
+}
+
 inline std::string normalizeVersionTag(std::string_view tag, char sep)
 {
     size_t start = 0;
-    while (start < tag.size() && !std::isdigit(static_cast<unsigned char>(tag[start])))
+    if (start < tag.size() && (tag[start] == 'v' || tag[start] == 'V'))
         ++start;
 
     std::string ver;
-    for (size_t i = start; i < tag.size(); ++i)
+    size_t pos = start;
+    while (pos < tag.size())
     {
-        const char c = tag[i];
+        const char c = tag[pos];
         if (std::isdigit(static_cast<unsigned char>(c)) || c == sep)
+        {
             ver.push_back(c);
+            ++pos;
+        }
         else
             break;
     }
+
+    // Reject prerelease suffixes (e.g. -rc1, -beta, -alpha, -dev); allow our -portable tag suffix
+    const std::string_view suffix = tag.substr(pos);
+    if (!suffix.empty() && suffix != "-portable")
+        return {};
+
     while (!ver.empty() && ver.back() == sep)
         ver.pop_back();
     return ver;
@@ -212,6 +298,9 @@ inline std::string fetchLatestVersion(const Zstring& userAgent, char versionSep)
         userAgent,
         Zstring() /*caCertFilePath*/).readAll(nullptr /*notifyUnbufferedIO*/); //throw SysError
 
+    if (detail::extractJsonBool(json, "prerelease", false))
+        throw zen::SysError(L"Ignoring GitHub prerelease entry.");
+
     const auto tagOpt = detail::extractJsonString(json, "tag_name");
     if (!tagOpt)
         throw zen::SysError(L"GitHub Releases response did not contain a valid \"tag_name\" field.");
@@ -227,8 +316,11 @@ inline std::string fetchLatestVersion(const Zstring& userAgent, char versionSep)
     info.version = version;
     if (const auto bodyOpt = detail::extractJsonString(json, "body"))
         info.releaseNotes = zen::utfTo<std::wstring>(*bodyOpt);
-    if (const auto urlOpt = detail::extractJsonString(json, "html_url"))
+    if (const auto urlOpt = detail::extractJsonString(json, "html_url");
+        urlOpt && detail::isAllowedReleaseUrl(*urlOpt))
+    {
         info.htmlUrl = zen::utfTo<std::wstring>(*urlOpt);
+    }
 
     {
         std::lock_guard<std::mutex> lock(detail::cacheMutex());

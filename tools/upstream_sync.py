@@ -2,7 +2,8 @@
 """
 0-Token Upstream Sync & Triage Packet Generator for FreeFileSync Fork.
 Tracks hkneptune/freefilesync, classifies incoming commits into 4 lanes,
-predicts patch conflicts via git apply --check, and writes temp/upstream_triage_packet.md.
+predicts patch conflicts via `git apply --check`, replays patches on `--apply`,
+and writes temp/upstream_triage_packet.md.
 """
 
 from __future__ import annotations
@@ -18,10 +19,13 @@ HOOK_FILES = {
     "FreeFileSync/Source/application.cpp",
     "FreeFileSync/Source/RealTimeSync/application.cpp",
     "FreeFileSync/Source/ffs_paths.cpp",
-    "FreeFileSync/Source/base/parallel_scan.cpp",
     "FreeFileSync/Source/afs/native.cpp",
     "FreeFileSync/Source/base/comparison.cpp",
     "FreeFileSync/Source/base/synchronization.cpp",
+    "FreeFileSync/Source/ui/file_view.h",
+    "FreeFileSync/Source/ui/file_view.cpp",
+    "FreeFileSync/Source/ui/file_grid.cpp",
+    "FreeFileSync/Source/ui/main_dlg.cpp",
     "zen/build_info.h",
     "zen/file_io.cpp",
 }
@@ -52,6 +56,28 @@ def classify_commit(files: list[str]) -> str:
     if any(f in RESOURCE_OVERLAYS for f in files):
         return "Lane 4 (Resource Overlay — re-run overlays/)"
     return "Lane 2 (Verbatim Zone 1 — auto-merge, 0 tokens)"
+
+
+def check_patch_conflicts(repo: Path) -> list[tuple[str, bool, str]]:
+    """Checks each patch in patches/upstream/*.patch via `git apply --check --reverse`."""
+    results: list[tuple[str, bool, str]] = []
+    for patch in sorted((repo / "patches" / "upstream").glob("*.patch")):
+        proc = run_git(repo, "apply", "--check", "--reverse", str(patch), check=False)
+        ok = proc.returncode == 0
+        detail = "Clean" if ok else (proc.stderr.strip().splitlines()[0] if proc.stderr.strip() else "Conflict")
+        results.append((patch.name, ok, detail))
+    return results
+
+
+def replay_patches(repo: Path) -> None:
+    """Replays all patches/upstream/*.patch using 3-way merge where needed."""
+    for patch in sorted((repo / "patches" / "upstream").glob("*.patch")):
+        chk = run_git(repo, "apply", "--check", "--reverse", str(patch), check=False)
+        if chk.returncode == 0:
+            print(f"SKIP (already applied): {patch.name}")
+            continue
+        print(f"APPLY (3-way): {patch.name}")
+        run_git(repo, "apply", "--3way", str(patch), check=True)
 
 
 def main() -> int:
@@ -101,18 +127,24 @@ def main() -> int:
             files_str = ", ".join(f"`{f}`" for f in files[:4]) + (" ..." if len(files) > 4 else "")
             lines.append(f"| `{sha}` | {lane} | {subj} | {files_str} |")
 
+    patch_checks = check_patch_conflicts(repo)
+    lines.extend(["", "## Current Patch Health (`git apply --check --reverse`)", "", "| Patch | Status | Detail |", "|---|---|---|"])
+    for name, ok, detail in patch_checks:
+        lines.append(f"| `{name}` | {'PASS' if ok else 'CONFLICT'} | {detail} |")
+
     packet_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"Wrote {packet_path} ({len(commits)} pending commits)")
+    print(f"Wrote {packet_path} ({len(commits)} pending commits, {len(patch_checks)} patches checked)")
 
     if args.apply and not args.dry_run and commits:
         print("Applying upstream merge + 3-way patch replay...")
         run_git(repo, "merge", "--no-edit", target_ref)
+        replay_patches(repo)
         subprocess.run([sys.executable, "overlays/icons/generate_icons.py"], cwd=repo, check=True)
         css_src = repo / "overlays" / "css" / "Gtk3Styles.css"
         css_dst = repo / "FreeFileSync" / "Build" / "Resources" / "Gtk3Styles.css"
         css_dst.write_bytes(css_src.read_bytes())
         subprocess.run([sys.executable, "tools/check_upstream_hygiene.py"], cwd=repo, check=True)
-        print("Upstream merge completed. Run tools/check_upstream_hygiene.py to verify.")
+        print("Upstream merge, patch replay, and hygiene verification completed.")
 
     return 0
 
