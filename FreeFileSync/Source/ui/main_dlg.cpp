@@ -43,6 +43,12 @@
 #include "../afs/concrete.h"
 #include "../afs/native.h"
 #include "../base/comparison.h"
+#include "../ext/ui_modernizer.h"
+#include "../ext/portable_paths.h"
+#include <wx/dcmemory.h>
+#include <wx/filename.h>
+#include <wx/stdpaths.h>
+#include <wx/utils.h>
 #include "../base/algorithm.h"
 #include "../base/lock_holder.h"
 #include "../base/icon_loader.h"
@@ -60,7 +66,7 @@ namespace
 const size_t EXT_APP_MASS_INVOKE_THRESHOLD = 10; //more is likely a user mistake (Explorer uses limit of 15)
 const size_t EXT_APP_MAX_TOTAL_WAIT_TIME_MS = 1000;
 
-const int TOP_BUTTON_OPTIMAL_WIDTH_DIP = 170;
+const int TOP_BUTTON_OPTIMAL_WIDTH_DIP = 155;
 constexpr std::chrono::milliseconds LAST_USED_CFG_EXISTENCE_CHECK_TIME_MAX(500);
 constexpr std::chrono::milliseconds FILE_GRID_POST_UPDATE_DELAY(400);
 
@@ -94,12 +100,77 @@ bool containsFileItemMacro(const Zstring& commandLinePhrase)
 }
 
 //let's NOT create wxWidgets objects statically:
-wxColor getColorHighlightCompareButton() { return wxSystemSettings::GetAppearance().IsDark() ? wxColor{0, 0, 0x80} : wxColor{236, 236, 255}; } //dark + light blue
-wxColor getColorHighlightSyncButton   () { return wxSystemSettings::GetAppearance().IsDark() ? wxColor{0, 0x40, 0} : wxColor{230, 255, 215}; } //dark + light green
+wxColor getColorHighlightCompareButton() { return ext::ui_modernizer::isDarkTheme() ? wxColor{0x19, 0x57, 0xb8} : wxColor{0xd8, 0xe8, 0xff}; } //fluent cobalt
+wxColor getColorHighlightSyncButton   () { return ext::ui_modernizer::isDarkTheme() ? wxColor{0x15, 0x6f, 0x43} : wxColor{0xd5, 0xf2, 0xe1}; } //fluent emerald
 
-wxColor getColorAuiPanelCaptionText()         { return wxSystemSettings::GetAppearance().IsDark() ? 0xdadada : 0xffffff; }
-wxColor getColorAuiPanelCaptionBack()         { return wxSystemSettings::GetAppearance().IsDark() ? wxColor{0, 0x4f, 0x8e} : wxColor{51, 147, 223}; } //dark + medium blue
-wxColor getColorAuiPanelCaptionBackGradient() { return wxSystemSettings::GetAppearance().IsDark() ? wxColor{0, 0x3d, 0x6e} : wxColor{ 0, 120, 215}; } //dark + medium blue
+wxColor getColorAuiPanelCaptionText()         { return ext::ui_modernizer::isDarkTheme() ? wxColor{0xc4, 0xcc, 0xdc} : wxColor{0x2b, 0x34, 0x45}; }
+wxColor getColorAuiPanelCaptionBack()         { return ext::ui_modernizer::isDarkTheme() ? wxColor{0x21, 0x26, 0x32} : wxColor{0xe5, 0xeb, 0xf3}; }
+wxColor getColorAuiPanelCaptionBackGradient() { return ext::ui_modernizer::isDarkTheme() ? wxColor{0x1b, 0x20, 0x2a} : wxColor{0xdc, 0xe4, 0xef}; }
+
+wxImage generateFilterPillImage(const wxString& label, int itemCount, const wxFont& baseFont, const wxColor& accentCol, bool pressed)
+{
+    const bool dark = ext::ui_modernizer::isDarkTheme();
+    const wxString countStr = formatNumber(itemCount);
+    const wxFont labelFont = pressed ? baseFont.Bold() : baseFont;
+    const wxFont countFont = baseFont.Bold();
+
+    wxMemoryDC probeDc;
+    setScaleFactor(probeDc, getScreenDpiScale());
+    probeDc.SetFont(labelFont);
+    const wxSize labelSz = probeDc.GetTextExtent(label);
+    probeDc.SetFont(countFont);
+    const wxSize countSz = probeDc.GetTextExtent(countStr);
+
+    const int padX     = dipToWxsize(8);
+    const int gapX     = dipToWxsize(6);
+    const int countPad = dipToWxsize(5);
+    const int pillH    = std::max(std::max(labelSz.y, countSz.y) + dipToWxsize(8), dipToWxsize(24));
+    const int countW   = countSz.x + 2 * countPad;
+    const int pillW    = padX + labelSz.x + gapX + countW + padX;
+
+    wxBitmap bmp(wxsizeToScreen(pillW), wxsizeToScreen(pillH));
+    bmp.SetScaleFactor(getScreenDpiScale());
+    {
+        wxMemoryDC dc(bmp);
+        const wxColor canvasBg = ext::ui_modernizer::getSurfaceCanvas();
+        dc.SetBackground(wxBrush(canvasBg));
+        dc.Clear();
+
+        const wxColor fillCol   = pressed ? accentCol : ext::ui_modernizer::getSurfaceSubtle();
+        const wxColor borderCol = pressed ? accentCol : ext::ui_modernizer::getBorderColor();
+        const wxColor textCol   = pressed
+            ? (relativeLuminance(fillCol) < 0.45 ? wxColor{0xff, 0xff, 0xff} : wxColor{0x12, 0x16, 0x1f})
+            : ext::ui_modernizer::getTextMuted();
+
+        dc.SetPen(wxPen(borderCol, dipToWxsize(1)));
+        dc.SetBrush(wxBrush(fillCol));
+        dc.DrawRoundedRectangle(0, 0, pillW, pillH, dipToWxsize(4));
+
+        dc.SetFont(labelFont);
+        dc.SetTextForeground(textCol);
+        dc.DrawText(label, padX, (pillH - labelSz.y) / 2);
+
+        // Subtle inner count chip
+        const int chipX = padX + labelSz.x + gapX;
+        const int chipH = std::max(countSz.y + dipToWxsize(2), pillH - dipToWxsize(6));
+        const int chipY = (pillH - chipH) / 2;
+        const wxColor chipBg = pressed
+            ? (dark ? wxColor{0x0f, 0x13, 0x1a} : wxColor{0xff, 0xff, 0xff})
+            : canvasBg;
+        const wxColor chipFg = pressed
+            ? (dark ? wxColor{0xf0, 0xf4, 0xfc} : wxColor{0x16, 0x1b, 0x26})
+            : ext::ui_modernizer::getTextMuted();
+
+        dc.SetPen(*wxTRANSPARENT_PEN);
+        dc.SetBrush(wxBrush(chipBg));
+        dc.DrawRoundedRectangle(chipX, chipY, countW, chipH, dipToWxsize(3));
+
+        dc.SetFont(countFont);
+        dc.SetTextForeground(chipFg);
+        dc.DrawText(countStr, chipX + (countW - countSz.x) / 2, chipY + (chipH - countSz.y) / 2);
+    }
+    return bmp.ConvertToImage();
+}
 
 wxColor getColorFlashStatusInfo()
 {
@@ -682,9 +753,9 @@ MainDialog::MainDialog(const FfsGuiConfig& guiCfg, const std::vector<Zstring>& c
     m_splitterMain->setupWindows(m_gridMainL, m_gridMainC, m_gridMainR);
 
 
-    setRelativeFontSize(*m_buttonCompare, 1.4);
-    setRelativeFontSize(*m_buttonSync,    1.4);
-    setRelativeFontSize(*m_buttonCancel,  1.4);
+    setRelativeFontSize(*m_buttonCompare, 1.15);
+    setRelativeFontSize(*m_buttonSync,    1.15);
+    setRelativeFontSize(*m_buttonCancel,  1.15);
 
     SetIcons(getFfsIcon()); //set application icon
 
@@ -826,6 +897,86 @@ MainDialog::MainDialog(const FfsGuiConfig& guiCfg, const std::vector<Zstring>& c
     //caption required for all panes that can be manipulated by the users => used by context menu
     auiMgr_.AddPane(m_panelCenter,
                     wxAuiPaneInfo().Name(L"CenterPanel").CenterPane().PaneBorder(false));
+
+    // Slim Top Header Bar: [Portable] pill + RealTimeSync launcher + live Dark/Light theme toggle
+    m_panelTopButtons->SetName(wxT("ffs_toolbar_surface"));
+    if (wxSizer* topOuterSizer = m_panelTopButtons->GetSizer())
+    {
+        auto* utilSizer = new wxBoxSizer(wxHORIZONTAL);
+
+        wxStaticText* portableBadge = nullptr;
+        if (ext::isPortableMode())
+        {
+            portableBadge = new wxStaticText(m_panelTopButtons, wxID_ANY, wxT("  Portable  "),
+                                             wxDefaultPosition, wxDefaultSize, wxBORDER_NONE);
+            portableBadge->SetName(wxT("ffs_accent_badge"));
+            portableBadge->SetFont(wxNORMAL_FONT->Bold());
+            portableBadge->SetToolTip(_("Running in self-contained Portable Mode (Data/ directory)"));
+            utilSizer->Add(portableBadge, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, dipToWxsize(6));
+        }
+
+        auto* btnRealTimeSync = new wxButton(m_panelTopButtons, wxID_ANY, wxT("RealTimeSync"),
+                                             wxDefaultPosition, wxDefaultSize, wxBU_EXACTFIT);
+        btnRealTimeSync->SetToolTip(_("Launch RealTimeSync for automatic live folder monitoring"));
+        btnRealTimeSync->Bind(wxEVT_BUTTON, [](wxCommandEvent&)
+        {
+            const wxFileName exePath(wxStandardPaths::Get().GetExecutablePath());
+#ifdef _WIN32
+            const wxString rtsName = wxT("RealTimeSync.exe");
+#else
+            const wxString rtsName = wxT("RealTimeSync");
+#endif
+            const wxFileName rtsPath(exePath.GetPath(), rtsName);
+            if (rtsPath.FileExists())
+                wxExecute(wxT(""") + rtsPath.GetFullPath() + wxT("""), wxEXEC_ASYNC);
+            else
+                wxExecute(rtsName, wxEXEC_ASYNC);
+        });
+        utilSizer->Add(btnRealTimeSync, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, dipToWxsize(6));
+
+        auto* btnThemeToggle = new wxButton(m_panelTopButtons, wxID_ANY, wxEmptyString,
+                                            wxDefaultPosition, wxDefaultSize, wxBU_EXACTFIT);
+        btnThemeToggle->SetToolTip(_("Switch between Dark and Light theme"));
+
+        auto syncHeaderThemeControls = [this, portableBadge, btnThemeToggle]()
+        {
+            const bool dark = ext::ui_modernizer::isDarkTheme();
+            btnThemeToggle->SetLabel(dark ? wxString(L"☀ Light") : wxString(L"☾ Dark"));
+            if (portableBadge)
+            {
+                portableBadge->SetBackgroundColour(dark ? wxColor{0x1d, 0x35, 0x57} : wxColor{0xdc, 0xeb, 0xff});
+                portableBadge->SetForegroundColour(dark ? wxColor{0x7b, 0xb2, 0xff} : wxColor{0x0f, 0x52, 0xa8});
+                portableBadge->Refresh();
+            }
+            if (wxAuiDockArt* art = auiMgr_.GetArtProvider())
+            {
+                art->SetColor(wxAUI_DOCKART_INACTIVE_CAPTION_TEXT_COLOUR,     getColorAuiPanelCaptionText());
+                art->SetColor(wxAUI_DOCKART_INACTIVE_CAPTION_COLOUR,          getColorAuiPanelCaptionBack());
+                art->SetColor(wxAUI_DOCKART_INACTIVE_CAPTION_GRADIENT_COLOUR, getColorAuiPanelCaptionBackGradient());
+                art->SetColor(wxAUI_DOCKART_BACKGROUND_COLOUR,                ext::ui_modernizer::getSurfaceCanvas());
+                art->SetColor(wxAUI_DOCKART_SASH_COLOUR,                      ext::ui_modernizer::getBorderColor());
+                art->SetColor(wxAUI_DOCKART_BORDER_COLOUR,                    ext::ui_modernizer::getBorderColor());
+            }
+        };
+
+        syncHeaderThemeControls();
+        btnThemeToggle->Bind(wxEVT_BUTTON, [this, syncHeaderThemeControls](wxCommandEvent&)
+        {
+            ext::ui_modernizer::toggleThemeMode();
+            syncHeaderThemeControls();
+            buttonLabelItemCount_.clear();
+            updateGui();
+            m_gridMainL     ->Refresh();
+            m_gridMainC     ->Refresh();
+            m_gridMainR     ->Refresh();
+            m_gridOverview  ->Refresh();
+            m_gridCfgHistory->Refresh();
+            auiMgr_.Update();
+        });
+        utilSizer->Add(btnThemeToggle, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, dipToWxsize(4));
+
+        topOuterSizer->Add(utilSizer, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, dipToWxsize(8));
+    }
 
     //set comparison button label tentatively for m_panelTopButtons to receive final height:
     updateTopButton(*m_buttonCompare, loadImage("compare"), getVariantName(CompareVariant::timeSize), "cmp_time", nullptr /*extraIconName*/, wxNullColour);
@@ -5535,7 +5686,7 @@ void MainDialog::swapSides()
 
 void MainDialog::updateGridViewData()
 {
-    auto updateFilterButton = [&](ToggleButton& btn, const char* imgName, int itemCount)
+    auto updateFilterButton = [&](ToggleButton& btn, const wxString& label, const wxColor& accentCol, int itemCount)
     {
         const bool show = itemCount > 0;
         if (show)
@@ -5546,34 +5697,22 @@ void MainDialog::updateGridViewData()
             {
                 itemCountDrawn = itemCount;
 
-                //accessibility: always set both foreground AND background colors!
-                wxImage imgCountPressed  = mirrorIfRtl(createImageFromText(formatNumber(itemCount), btn.GetFont().Bold(), wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT)));
-                wxImage imgCountReleased = mirrorIfRtl(createImageFromText(formatNumber(itemCount), btn.GetFont(),        wxSystemSettings::GetColour(wxSYS_COLOUR_BTNTEXT)));
-                imgCountReleased = resizeCanvas(imgCountReleased, imgCountPressed.GetSize(), wxALIGN_CENTER); //match with imgCountPressed's bold font
-
-                //add bottom/right border space
-                imgCountPressed  = resizeCanvas(imgCountPressed,  imgCountPressed .GetSize() + wxSize(dipToScreen(5), dipToScreen(5)), wxALIGN_TOP | wxALIGN_LEFT);
-                imgCountReleased = resizeCanvas(imgCountReleased, imgCountReleased.GetSize() + wxSize(dipToScreen(5), dipToScreen(5)), wxALIGN_TOP | wxALIGN_LEFT);
-
-                wxImage imgCategory = loadImage(imgName);
-                imgCategory = resizeCanvas(imgCategory, imgCategory.GetSize() + wxSize(dipToScreen(5), dipToScreen(2)), wxALIGN_CENTER);
-
-                wxImage imgIconReleased = imgCategory.ConvertToGreyscale(1.0/3, 1.0/3, 1.0/3); //treat all channels equally!
-                brighten(imgIconReleased, 80);
-
-                wxImage imgButtonPressed  = stackImages(imgCategory,     imgCountPressed,  ImageStackLayout::horizontal, ImageStackAlignment::bottom);
-                wxImage imgButtonReleased = stackImages(imgIconReleased, imgCountReleased, ImageStackLayout::horizontal, ImageStackAlignment::bottom);
-
-                const wxSize maxSize = getMaxSize(imgButtonPressed.GetSize(), {0, m_bpButtonViewType->GetBitmapLabel().GetSize().y});
-
-                btn.init(mirrorIfRtl(layOver(generatePressedButtonBack(maxSize), imgButtonPressed)),
-                         mirrorIfRtl(imgButtonReleased), 0 /*pad*/);
+                const wxImage imgPressed  = generateFilterPillImage(label, itemCount, btn.GetFont(), accentCol, true  /*pressed*/);
+                const wxImage imgReleased = generateFilterPillImage(label, itemCount, btn.GetFont(), accentCol, false /*pressed*/);
+                btn.init(imgPressed, imgReleased, 0 /*pad*/);
             }
         }
 
         if (btn.IsShown() != show)
             btn.Show(show);
     };
+
+    const bool isDark = ext::ui_modernizer::isDarkTheme();
+    const wxColor pillBlue   = isDark ? wxColor{0x1f, 0x5c, 0xb8} : wxColor{0x2b, 0x6c, 0xc4};
+    const wxColor pillGreen  = isDark ? wxColor{0x16, 0x79, 0x4b} : wxColor{0x1d, 0x8a, 0x54};
+    const wxColor pillRed    = isDark ? wxColor{0x9e, 0x2a, 0x35} : wxColor{0xc4, 0x33, 0x40};
+    const wxColor pillAmber  = isDark ? wxColor{0xa6, 0x72, 0x10} : wxColor{0xc7, 0x89, 0x16};
+    const wxColor pillSlate  = isDark ? wxColor{0x38, 0x42, 0x54} : wxColor{0x5a, 0x67, 0x7d};
 
     FileView::FileStats fileStatsLeft;
     FileView::FileStats fileStatsRight;
@@ -5593,18 +5732,18 @@ void MainDialog::updateGridViewData()
         fileStatsLeft  = viewStats.fileStatsLeft;
         fileStatsRight = viewStats.fileStatsRight;
 
-        //sync preview buttons
-        updateFilterButton(*m_bpButtonShowExcluded, "cat_excluded", viewStats.excluded);
-        updateFilterButton(*m_bpButtonShowEqual,    "cat_equal",    viewStats.equal);
-        updateFilterButton(*m_bpButtonShowConflict, "cat_conflict", viewStats.conflict);
+        //sync preview filter pills with live counts
+        updateFilterButton(*m_bpButtonShowExcluded,    _("Excluded"),   pillSlate, viewStats.excluded);
+        updateFilterButton(*m_bpButtonShowEqual,       _("Equal"),      pillSlate, viewStats.equal);
+        updateFilterButton(*m_bpButtonShowConflict,    _("Conflict"),   pillAmber, viewStats.conflict);
 
-        updateFilterButton(*m_bpButtonShowCreateLeft,  "so_create_left",  viewStats.createLeft);
-        updateFilterButton(*m_bpButtonShowCreateRight, "so_create_right", viewStats.createRight);
-        updateFilterButton(*m_bpButtonShowDeleteLeft,  "so_delete_left",  viewStats.deleteLeft);
-        updateFilterButton(*m_bpButtonShowDeleteRight, "so_delete_right", viewStats.deleteRight);
-        updateFilterButton(*m_bpButtonShowUpdateLeft,  "so_update_left",  viewStats.updateLeft);
-        updateFilterButton(*m_bpButtonShowUpdateRight, "so_update_right", viewStats.updateRight);
-        updateFilterButton(*m_bpButtonShowDoNothing,   "so_none",         viewStats.updateNone);
+        updateFilterButton(*m_bpButtonShowCreateLeft,  _("Create L"),   pillBlue,  viewStats.createLeft);
+        updateFilterButton(*m_bpButtonShowCreateRight, _("Create R"),   pillGreen, viewStats.createRight);
+        updateFilterButton(*m_bpButtonShowDeleteLeft,  _("Delete L"),   pillRed,   viewStats.deleteLeft);
+        updateFilterButton(*m_bpButtonShowDeleteRight, _("Delete R"),   pillRed,   viewStats.deleteRight);
+        updateFilterButton(*m_bpButtonShowUpdateLeft,  _("Update L"),   pillBlue,  viewStats.updateLeft);
+        updateFilterButton(*m_bpButtonShowUpdateRight, _("Update R"),   pillGreen, viewStats.updateRight);
+        updateFilterButton(*m_bpButtonShowDoNothing,   _("Do Nothing"), pillSlate, viewStats.updateNone);
 
         m_bpButtonShowLeftOnly  ->Hide();
         m_bpButtonShowRightOnly ->Hide();
@@ -5625,10 +5764,10 @@ void MainDialog::updateGridViewData()
         fileStatsLeft  = viewStats.fileStatsLeft;
         fileStatsRight = viewStats.fileStatsRight;
 
-        //comparison result view buttons
-        updateFilterButton(*m_bpButtonShowExcluded, "cat_excluded", viewStats.excluded);
-        updateFilterButton(*m_bpButtonShowEqual,    "cat_equal",    viewStats.equal);
-        updateFilterButton(*m_bpButtonShowConflict, "cat_conflict", viewStats.conflict);
+        //comparison result filter pills with live counts
+        updateFilterButton(*m_bpButtonShowExcluded,    _("Excluded"),    pillSlate, viewStats.excluded);
+        updateFilterButton(*m_bpButtonShowEqual,       _("Equal"),       pillSlate, viewStats.equal);
+        updateFilterButton(*m_bpButtonShowConflict,    _("Conflict"),    pillAmber, viewStats.conflict);
 
         m_bpButtonShowCreateLeft ->Hide();
         m_bpButtonShowCreateRight->Hide();
@@ -5638,11 +5777,11 @@ void MainDialog::updateGridViewData()
         m_bpButtonShowUpdateRight->Hide();
         m_bpButtonShowDoNothing  ->Hide();
 
-        updateFilterButton(*m_bpButtonShowLeftOnly,   "cat_left_only",   viewStats.leftOnly);
-        updateFilterButton(*m_bpButtonShowRightOnly,  "cat_right_only",  viewStats.rightOnly);
-        updateFilterButton(*m_bpButtonShowLeftNewer,  "cat_left_newer",  viewStats.leftNewer);
-        updateFilterButton(*m_bpButtonShowRightNewer, "cat_right_newer", viewStats.rightNewer);
-        updateFilterButton(*m_bpButtonShowDifferent,  "cat_different",   viewStats.different);
+        updateFilterButton(*m_bpButtonShowLeftOnly,    _("Left Only"),   pillBlue,  viewStats.leftOnly);
+        updateFilterButton(*m_bpButtonShowRightOnly,   _("Right Only"),  pillGreen, viewStats.rightOnly);
+        updateFilterButton(*m_bpButtonShowLeftNewer,   _("Left Newer"),  pillBlue,  viewStats.leftNewer);
+        updateFilterButton(*m_bpButtonShowRightNewer,  _("Right Newer"), pillGreen, viewStats.rightNewer);
+        updateFilterButton(*m_bpButtonShowDifferent,   _("Different"),   pillRed,   viewStats.different);
     }
 
     const bool anyViewButtonShown = m_bpButtonShowExcluded   ->IsShown() ||

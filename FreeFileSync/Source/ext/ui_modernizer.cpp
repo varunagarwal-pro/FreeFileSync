@@ -1,6 +1,7 @@
 #include "ui_modernizer.h"
 #include "portable_paths.h"
 
+#include <atomic>
 #include <memory>
 #include <unordered_set>
 #include <wx/button.h>
@@ -31,50 +32,69 @@ namespace
 {
 struct FluentPalette
 {
-    wxColour canvas;        // Window / dialog background
-    wxColour surface;       // Elevated card / input / list background
-    wxColour surfaceSubtle; // Secondary panel / header strip
-    wxColour border;        // Crisp 1px divider
+    wxColour canvas;        // Recessed chrome / sidebar / window frame
+    wxColour surface;       // Elevated grid / card / input background
+    wxColour surfaceSubtle; // Toolbar / header / secondary strip
+    wxColour border;        // Crisp 1px hairline divider
     wxColour textPrimary;   // Main readable ink
-    wxColour textMuted;     // Secondary metadata
+    wxColour textMuted;     // Secondary metadata / placeholders
     wxColour accent;        // Fluent Cobalt / Azure
     bool     isDark = false;
 };
 
+std::atomic<int>& getThemeModeStorage()
+{
+    static std::atomic<int> mode{static_cast<int>(ext::ui_modernizer::ThemeMode::system)};
+    return mode;
+}
+
+bool computeIsDark()
+{
+    const auto mode = static_cast<ext::ui_modernizer::ThemeMode>(getThemeModeStorage().load(std::memory_order_relaxed));
+    if (mode == ext::ui_modernizer::ThemeMode::dark)
+        return true;
+    if (mode == ext::ui_modernizer::ThemeMode::light)
+        return false;
+    return wxSystemSettings::GetAppearance().AreAppsDark();
+}
+
 FluentPalette getActivePalette()
 {
-    const bool dark = wxSystemSettings::GetAppearance().AreAppsDark();
-    if (dark)
+    if (computeIsDark())
     {
         return {
-            wxColour(0x1B, 0x1E, 0x26), // #1B1E26 Deep Obsidian Canvas
-            wxColour(0x23, 0x27, 0x32), // #232732 Elevated Slate Surface
-            wxColour(0x2A, 0x2F, 0x3D), // #2A2F3D Subtle Surface
-            wxColour(0x31, 0x37, 0x46), // #313746 Hairline Border
+            wxColour(0x18, 0x1C, 0x24), // #181C24 Recessed Deep Obsidian Chrome / Sidebar
+            wxColour(0x1E, 0x22, 0x2B), // #1E222B Elevated Slate Grid & Input Surface
+            wxColour(0x25, 0x2A, 0x36), // #252A36 Subtle Toolbar / Header Surface
+            wxColour(0x2E, 0x34, 0x42), // #2E3442 Crisp Hairline Border
             wxColour(0xE8, 0xEC, 0xF4), // #E8ECF4 Primary Ink
-            wxColour(0x98, 0xA2, 0xB5), // #98A2B5 Muted Metadata
-            wxColour(0x4C, 0xA6, 0xFF), // #4CA6FF Fluent Azure
+            wxColour(0x8E, 0x98, 0xAC), // #8E98AC Muted Metadata / Placeholders
+            wxColour(0x3B, 0x82, 0xF6), // #3B82F6 Fluent Cobalt Azure
             true
         };
     }
     return {
-        wxColour(0xF3, 0xF5, 0xF8), // #F3F5F8 Neutral Slate Canvas
-        wxColour(0xFF, 0xFF, 0xFF), // #FFFFFF Elevated Card Surface
-        wxColour(0xEE, 0xF1, 0xF6), // #EEF1F6 Subtle Surface
-        wxColour(0xE2, 0xE7, 0xF0), // #E2E7F0 Crisp Border
-        wxColour(0x18, 0x1C, 0x24), // #181C24 Primary Ink
-        wxColour(0x5A, 0x64, 0x75), // #5A6475 Muted Metadata
+        wxColour(0xF1, 0xF4, 0xF8), // #F1F4F8 Neutral Recessed Slate Chrome / Sidebar
+        wxColour(0xFF, 0xFF, 0xFF), // #FFFFFF Elevated Crisp White Surface
+        wxColour(0xE9, 0xEE, 0xF5), // #E9EEF5 Subtle Toolbar / Header Surface
+        wxColour(0xD8, 0xDF, 0xEA), // #D8DFEA Crisp Hairline Border
+        wxColour(0x16, 0x1B, 0x26), // #161B26 Primary Ink
+        wxColour(0x5B, 0x65, 0x77), // #5B6577 Muted Metadata / Placeholders
         wxColour(0x0F, 0x6C, 0xBD), // #0F6CBD Fluent Cobalt
         false
     };
 }
 
-void styleWindowTree(wxWindow* win, const FluentPalette& pal)
+void styleWindowTree(wxWindow* win, const FluentPalette& pal, bool forceRestyle)
 {
     if (!win)
         return;
 
-    // Preserve explicit custom-drawn grids/graphs while harmonizing standard containers
+    // Preserve explicit custom-tinted pills/badges marked with a custom window name
+    const wxString winName = win->GetName();
+    if (winName == wxT("ffs_accent_badge"))
+        return;
+
     if (dynamic_cast<wxDialog*>(win) || dynamic_cast<wxFrame*>(win))
     {
         win->SetBackgroundColour(pal.canvas);
@@ -87,19 +107,20 @@ void styleWindowTree(wxWindow* win, const FluentPalette& pal)
     }
     else if (dynamic_cast<wxPanel*>(win) || dynamic_cast<wxScrolledWindow*>(win))
     {
-        // Only override default unstyled panels; leave intentionally tinted banners intact
         const wxColour curBg = win->GetBackgroundColour();
-        if (!curBg.IsOk() || curBg == wxSystemSettings::GetColour(wxSYS_COLOUR_BTNFACE) ||
+        if (forceRestyle || !curBg.IsOk() ||
+            curBg == wxSystemSettings::GetColour(wxSYS_COLOUR_BTNFACE) ||
             curBg == wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW))
         {
-            win->SetBackgroundColour(pal.canvas);
+            win->SetBackgroundColour(winName == wxT("ffs_toolbar_surface") ? pal.surfaceSubtle : pal.canvas);
         }
         win->SetForegroundColour(pal.textPrimary);
     }
     else if (auto* st = dynamic_cast<wxStaticText*>(win))
     {
         const wxColour curFg = st->GetForegroundColour();
-        if (!curFg.IsOk() || curFg == wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT) ||
+        if (forceRestyle || !curFg.IsOk() ||
+            curFg == wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT) ||
             curFg == wxSystemSettings::GetColour(wxSYS_COLOUR_BTNTEXT))
         {
             st->SetForegroundColour(pal.textPrimary);
@@ -116,7 +137,7 @@ void styleWindowTree(wxWindow* win, const FluentPalette& pal)
     }
 
     for (wxWindow* child : win->GetChildren())
-        styleWindowTree(child, pal);
+        styleWindowTree(child, pal, forceRestyle);
 }
 
 std::unordered_set<wxTopLevelWindow*>& getStyledWindowsSet()
@@ -136,7 +157,7 @@ void applyModernStyle(wxTopLevelWindow* tlw, bool forceRestyle)
     styledWindows.insert(tlw);
 
     const FluentPalette pal = getActivePalette();
-    styleWindowTree(tlw, pal);
+    styleWindowTree(tlw, pal, forceRestyle);
 
     // Subtle [Portable] indicator in main window title when running in portable mode
     if (ext::isPortableMode() && dynamic_cast<wxFrame*>(tlw))
@@ -174,11 +195,8 @@ public:
         }
         else if (type == wxEVT_SYS_COLOUR_CHANGED)
         {
-            for (wxWindow* w : wxTopLevelWindows)
-            {
-                if (auto* tlw = dynamic_cast<wxTopLevelWindow*>(w))
-                    applyModernStyle(tlw, true);
-            }
+            if (ext::ui_modernizer::getThemeMode() == ext::ui_modernizer::ThemeMode::system)
+                ext::ui_modernizer::refreshTheme();
         }
         return Event_Skip;
     }
@@ -219,3 +237,33 @@ void ext::ui_modernizer::refreshTheme()
             applyModernStyle(tlw, true);
     }
 }
+
+bool ext::ui_modernizer::isDarkTheme()
+{
+    return computeIsDark();
+}
+
+ext::ui_modernizer::ThemeMode ext::ui_modernizer::getThemeMode()
+{
+    return static_cast<ThemeMode>(getThemeModeStorage().load(std::memory_order_relaxed));
+}
+
+void ext::ui_modernizer::setThemeMode(ThemeMode mode)
+{
+    getThemeModeStorage().store(static_cast<int>(mode), std::memory_order_relaxed);
+    refreshTheme();
+}
+
+void ext::ui_modernizer::toggleThemeMode()
+{
+    const bool currentlyDark = computeIsDark();
+    setThemeMode(currentlyDark ? ThemeMode::light : ThemeMode::dark);
+}
+
+wxColour ext::ui_modernizer::getSurfaceCanvas()   { return getActivePalette().canvas; }
+wxColour ext::ui_modernizer::getSurfaceElevated() { return getActivePalette().surface; }
+wxColour ext::ui_modernizer::getSurfaceSubtle()   { return getActivePalette().surfaceSubtle; }
+wxColour ext::ui_modernizer::getBorderColor()     { return getActivePalette().border; }
+wxColour ext::ui_modernizer::getTextPrimary()     { return getActivePalette().textPrimary; }
+wxColour ext::ui_modernizer::getTextMuted()       { return getActivePalette().textMuted; }
+wxColour ext::ui_modernizer::getAccentColor()     { return getActivePalette().accent; }
