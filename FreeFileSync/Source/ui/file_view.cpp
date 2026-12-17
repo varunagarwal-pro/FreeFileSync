@@ -72,60 +72,170 @@ FileView::FileView(FolderComparison& folderCmp)
 template <class Predicate>
 void FileView::updateView(Predicate pred)
 {
+    filteredRef_.clear();
+    for (const std::weak_ptr<FileSystemObject>& objRef : sortedRef_)
+        if (const FileSystemObject* fsObj = objRef.lock().get())
+            if (pred(*fsObj))
+                filteredRef_.push_back(objRef);
+
+    rebuildVisibleRows();
+}
+
+
+void FileView::rebuildVisibleRows()
+{
     viewRef_               .clear();
     groupDetails_          .clear();
     rowPositions_          .clear();
     rowPositionsFirstChild_.clear();
+    collapsedSummaries_    .clear();
 
     static uint64_t globalViewUpdateId;
     viewUpdateId_ = ++globalViewUpdateId;
     assert(runningOnMainThread());
 
     std::vector<const ContainerObject*> parentsBuf; //from bottom to top of hierarchy
+    std::unordered_set<const void*> collapsedHeaderShown;
     const ContainerObject* groupStartObj = nullptr;
 
-    for (const std::weak_ptr<FileSystemObject>& objRef : sortedRef_)
+    auto accumulateSummary = [&](const void* groupKey, const FileSystemObject& fsObj)
+    {
+        auto& sum = collapsedSummaries_[groupKey];
+        ++sum.hiddenItems;
+        switch (fsObj.getSyncOperation())
+        {
+            case SO_CREATE_LEFT:
+            case SO_CREATE_RIGHT:
+            case SO_MOVE_LEFT_TO:
+            case SO_MOVE_RIGHT_TO:
+                ++sum.creates;
+                break;
+            case SO_OVERWRITE_LEFT:
+            case SO_OVERWRITE_RIGHT:
+            case SO_RENAME_LEFT:
+            case SO_RENAME_RIGHT:
+                ++sum.updates;
+                break;
+            case SO_DELETE_LEFT:
+            case SO_DELETE_RIGHT:
+            case SO_MOVE_LEFT_FROM:
+            case SO_MOVE_RIGHT_FROM:
+                ++sum.deletes;
+                break;
+            case SO_UNRESOLVED_CONFLICT:
+                ++sum.conflicts;
+                break;
+            case SO_DO_NOTHING:
+            case SO_EQUAL:
+                break;
+        }
+        visitFSObject(fsObj, [](const FolderPair&) {},
+                      [&](const FilePair& file)
+        {
+            const uint64_t szL = file.isEmpty<SelectSide::left >() ? 0 : file.getFileSize<SelectSide::left >();
+            const uint64_t szR = file.isEmpty<SelectSide::right>() ? 0 : file.getFileSize<SelectSide::right>();
+            sum.totalBytes += std::max(szL, szR);
+        },
+                      [](const SymlinkPair&) {});
+    };
+
+    for (const std::weak_ptr<FileSystemObject>& objRef : filteredRef_)
         if (const FileSystemObject* fsObj = objRef.lock().get())
-            if (pred(*fsObj))
+        {
+            parentsBuf.clear();
+            const ContainerObject* collapsedAnc = nullptr;
+            for (const FileSystemObject* fsObj2 = fsObj;;)
             {
-                const size_t row = viewRef_.size();
+                const ContainerObject& parent = fsObj2->parent();
+                parentsBuf.push_back(&parent);
+                if (collapsedGroups_.contains(&parent))
+                    collapsedAnc = &parent; // keep outermost collapsed ancestor
 
-                //save row position for direct random access to FilePair or FolderPair
-                rowPositions_.emplace(fsObj, row); //costs: 0.28 µs per call - MSVC based on std::set
-
-                parentsBuf.clear();
-                for (const FileSystemObject* fsObj2 = fsObj;;)
-                {
-                    const ContainerObject& parent = fsObj2->parent();
-                    parentsBuf.push_back(&parent);
-
-                    fsObj2 = dynamic_cast<const FolderPair*>(&parent);
-                    if (!fsObj2)
-                        break;
-                }
-
-                //save row position to identify first child *on sorted subview* of FolderPair or BaseFolderPair in case latter are filtered out
-                for (const ContainerObject* parent : parentsBuf)
-                    if (const auto [it, inserted] = rowPositionsFirstChild_.emplace(parent, row);
-                        !inserted) //=> parents further up in hierarchy already inserted!
-                        break;
-
-                //------ save info to aggregate rows by parent folders ------
-                if (const auto folder = dynamic_cast<const FolderPair*>(fsObj))
-                {
-                    groupStartObj = folder;
-                    groupDetails_.push_back({row});
-                }
-                else if (&fsObj->parent() != groupStartObj)
-                {
-                    groupStartObj = &fsObj->parent();
-                    groupDetails_.push_back({row});
-                }
-                assert(!groupDetails_.empty());
-                const size_t groupIdx = groupDetails_.size() - 1;
-                //-----------------------------------------------------------
-                viewRef_.push_back({objRef, groupIdx});
+                fsObj2 = dynamic_cast<const FolderPair*>(&parent);
+                if (!fsObj2)
+                    break;
             }
+
+            if (collapsedAnc)
+            {
+                accumulateSummary(collapsedAnc, *fsObj);
+                if (collapsedHeaderShown.contains(collapsedAnc))
+                    continue; // hidden under collapsed folder header
+                collapsedHeaderShown.insert(collapsedAnc);
+            }
+            else if (const auto folder = dynamic_cast<const FolderPair*>(fsObj);
+                     folder && collapsedGroups_.contains(folder))
+            {
+                collapsedHeaderShown.insert(folder);
+            }
+
+            const size_t row = viewRef_.size();
+
+            //save row position for direct random access to FilePair or FolderPair
+            rowPositions_.emplace(fsObj, row);
+
+            //save row position to identify first child *on sorted subview* of FolderPair or BaseFolderPair in case latter are filtered out
+            for (const ContainerObject* parent : parentsBuf)
+                if (const auto [it, inserted] = rowPositionsFirstChild_.emplace(parent, row);
+                    !inserted)
+                    break;
+
+            //------ save info to aggregate rows by parent folders ------
+            if (const auto folder = dynamic_cast<const FolderPair*>(fsObj))
+            {
+                groupStartObj = folder;
+                groupDetails_.push_back({row});
+            }
+            else if (&fsObj->parent() != groupStartObj)
+            {
+                groupStartObj = &fsObj->parent();
+                groupDetails_.push_back({row});
+            }
+            assert(!groupDetails_.empty());
+            const size_t groupIdx = groupDetails_.size() - 1;
+            //-----------------------------------------------------------
+            viewRef_.push_back({objRef, groupIdx});
+        }
+}
+
+
+std::optional<FileView::CollapsedGroupSummary> FileView::getCollapsedSummary(const ContainerObject* conObj) const
+{
+    if (!conObj)
+        return std::nullopt;
+    auto it = collapsedSummaries_.find(conObj);
+    if (it == collapsedSummaries_.end())
+        return std::nullopt;
+    return it->second;
+}
+
+
+void FileView::toggleGroupCollapsed(const ContainerObject* conObj)
+{
+    if (!conObj)
+        return;
+    if (!collapsedGroups_.erase(conObj))
+        collapsedGroups_.insert(conObj);
+    rebuildVisibleRows();
+}
+
+
+void FileView::collapseAllGroups()
+{
+    for (const std::weak_ptr<FileSystemObject>& objRef : filteredRef_)
+        if (const FileSystemObject* fsObj = objRef.lock().get())
+            if (const auto* parentFolder = dynamic_cast<const FolderPair*>(&fsObj->parent()))
+                collapsedGroups_.insert(parentFolder);
+    rebuildVisibleRows();
+}
+
+
+void FileView::expandAllGroups()
+{
+    if (collapsedGroups_.empty())
+        return;
+    collapsedGroups_.clear();
+    rebuildVisibleRows();
 }
 
 
@@ -359,6 +469,8 @@ void FileView::removeInvalidRows()
     //remove rows that have been deleted meanwhile
     std::erase_if(sortedRef_, [&](const std::weak_ptr<FileSystemObject>& objRef) { return objRef.expired(); });
 
+    filteredRef_           .clear();
+    collapsedSummaries_    .clear();
     viewRef_               .clear();
     groupDetails_          .clear();
     rowPositions_          .clear();
@@ -775,6 +887,8 @@ struct LessSyncDirection
 
 void FileView::sortView(ColumnTypeRim type, ItemPathFormat pathFmt, bool onLeft, bool ascending)
 {
+    filteredRef_           .clear();
+    collapsedSummaries_    .clear();
     viewRef_               .clear();
     groupDetails_          .clear();
     rowPositions_          .clear();
@@ -833,6 +947,8 @@ void FileView::sortView(ColumnTypeRim type, ItemPathFormat pathFmt, bool onLeft,
 
 void FileView::sortView(ColumnTypeCenter type, bool ascending)
 {
+    filteredRef_           .clear();
+    collapsedSummaries_    .clear();
     viewRef_               .clear();
     groupDetails_          .clear();
     rowPositions_          .clear();

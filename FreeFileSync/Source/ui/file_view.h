@@ -8,6 +8,7 @@
 #include <vector>
 #include <variant>
 #include <unordered_map>
+#include <unordered_set>
 #include <zen/stl_tools.h>
 #include "file_grid_attr.h"
 #include "../base/file_hierarchy.h"
@@ -120,11 +121,29 @@ public:
     //count non-empty pairs to distinguish single/multiple folder pair cases
     size_t getEffectiveFolderPairCount() const { return folderPairs_.size(); }
 
+    // Collapsible folder groups with diff summary counts
+    struct CollapsedGroupSummary
+    {
+        size_t hiddenItems  = 0;
+        size_t creates      = 0;
+        size_t updates      = 0;
+        size_t deletes      = 0;
+        size_t conflicts    = 0;
+        uint64_t totalBytes = 0;
+    };
+    bool isGroupCollapsed(const ContainerObject* conObj) const { return conObj && collapsedGroups_.contains(conObj); }
+    bool hasCollapsedGroups() const { return !collapsedGroups_.empty(); }
+    std::optional<CollapsedGroupSummary> getCollapsedSummary(const ContainerObject* conObj) const;
+    void toggleGroupCollapsed(const ContainerObject* conObj);
+    void collapseAllGroups();
+    void expandAllGroups();
+
 private:
     FileView           (const FileView&) = delete;
     FileView& operator=(const FileView&) = delete;
 
     template <class Predicate> void updateView(Predicate pred);
+    void rebuildVisibleRows();
 
 
     std::unordered_map<const void* /*FileSystemObject*/, size_t> rowPositions_; //find row positions on viewRef_ directly
@@ -144,6 +163,10 @@ private:
         std::weak_ptr<FileSystemObject> objRef;
         size_t groupIdx = 0; //...into groupDetails_
     };
+    std::unordered_set<const void* /*ContainerObject*/> collapsedGroups_;
+    std::unordered_map<const void* /*ContainerObject*/, CollapsedGroupSummary> collapsedSummaries_;
+    std::vector<std::weak_ptr<FileSystemObject>> filteredRef_; //post-filter, pre-collapse view on sortedRef_
+
     std::vector<ViewRow> viewRef_; //partial view on sortedRef_
     /*             /|\
                     | (applyFilterBy...)      */

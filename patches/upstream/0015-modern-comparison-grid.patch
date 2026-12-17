@@ -1,0 +1,503 @@
+diff --git a/FreeFileSync/Source/ui/file_view.h b/FreeFileSync/Source/ui/file_view.h
+--- a/FreeFileSync/Source/ui/file_view.h
++++ b/FreeFileSync/Source/ui/file_view.h
+@@ -8,6 +8,7 @@
+ #include <vector>
+ #include <variant>
+ #include <unordered_map>
++#include <unordered_set>
+ #include <zen/stl_tools.h>
+ #include "file_grid_attr.h"
+ #include "../base/file_hierarchy.h"
+@@ -120,11 +121,29 @@
+     //count non-empty pairs to distinguish single/multiple folder pair cases
+     size_t getEffectiveFolderPairCount() const { return folderPairs_.size(); }
+ 
++    // Collapsible folder groups with diff summary counts
++    struct CollapsedGroupSummary
++    {
++        size_t hiddenItems  = 0;
++        size_t creates      = 0;
++        size_t updates      = 0;
++        size_t deletes      = 0;
++        size_t conflicts    = 0;
++        uint64_t totalBytes = 0;
++    };
++    bool isGroupCollapsed(const ContainerObject* conObj) const { return conObj && collapsedGroups_.contains(conObj); }
++    bool hasCollapsedGroups() const { return !collapsedGroups_.empty(); }
++    std::optional<CollapsedGroupSummary> getCollapsedSummary(const ContainerObject* conObj) const;
++    void toggleGroupCollapsed(const ContainerObject* conObj);
++    void collapseAllGroups();
++    void expandAllGroups();
++
+ private:
+     FileView           (const FileView&) = delete;
+     FileView& operator=(const FileView&) = delete;
+ 
+     template <class Predicate> void updateView(Predicate pred);
++    void rebuildVisibleRows();
+ 
+ 
+     std::unordered_map<const void* /*FileSystemObject*/, size_t> rowPositions_; //find row positions on viewRef_ directly
+@@ -144,6 +163,10 @@
+         std::weak_ptr<FileSystemObject> objRef;
+         size_t groupIdx = 0; //...into groupDetails_
+     };
++    std::unordered_set<const void* /*ContainerObject*/> collapsedGroups_;
++    std::unordered_map<const void* /*ContainerObject*/, CollapsedGroupSummary> collapsedSummaries_;
++    std::vector<std::weak_ptr<FileSystemObject>> filteredRef_; //post-filter, pre-collapse view on sortedRef_
++
+     std::vector<ViewRow> viewRef_; //partial view on sortedRef_
+     /*             /|\
+                     | (applyFilterBy...)      */
+diff --git a/FreeFileSync/Source/ui/file_view.cpp b/FreeFileSync/Source/ui/file_view.cpp
+--- a/FreeFileSync/Source/ui/file_view.cpp
++++ b/FreeFileSync/Source/ui/file_view.cpp
+@@ -72,60 +72,170 @@
+ template <class Predicate>
+ void FileView::updateView(Predicate pred)
+ {
++    filteredRef_.clear();
++    for (const std::weak_ptr<FileSystemObject>& objRef : sortedRef_)
++        if (const FileSystemObject* fsObj = objRef.lock().get())
++            if (pred(*fsObj))
++                filteredRef_.push_back(objRef);
++
++    rebuildVisibleRows();
++}
++
++
++void FileView::rebuildVisibleRows()
++{
+     viewRef_               .clear();
+     groupDetails_          .clear();
+     rowPositions_          .clear();
+     rowPositionsFirstChild_.clear();
++    collapsedSummaries_    .clear();
+ 
+     static uint64_t globalViewUpdateId;
+     viewUpdateId_ = ++globalViewUpdateId;
+     assert(runningOnMainThread());
+ 
+     std::vector<const ContainerObject*> parentsBuf; //from bottom to top of hierarchy
++    std::unordered_set<const void*> collapsedHeaderShown;
+     const ContainerObject* groupStartObj = nullptr;
+ 
+-    for (const std::weak_ptr<FileSystemObject>& objRef : sortedRef_)
++    auto accumulateSummary = [&](const void* groupKey, const FileSystemObject& fsObj)
++    {
++        auto& sum = collapsedSummaries_[groupKey];
++        ++sum.hiddenItems;
++        switch (fsObj.getSyncOperation())
++        {
++            case SO_CREATE_LEFT:
++            case SO_CREATE_RIGHT:
++            case SO_MOVE_LEFT_TO:
++            case SO_MOVE_RIGHT_TO:
++                ++sum.creates;
++                break;
++            case SO_OVERWRITE_LEFT:
++            case SO_OVERWRITE_RIGHT:
++            case SO_RENAME_LEFT:
++            case SO_RENAME_RIGHT:
++                ++sum.updates;
++                break;
++            case SO_DELETE_LEFT:
++            case SO_DELETE_RIGHT:
++            case SO_MOVE_LEFT_FROM:
++            case SO_MOVE_RIGHT_FROM:
++                ++sum.deletes;
++                break;
++            case SO_UNRESOLVED_CONFLICT:
++                ++sum.conflicts;
++                break;
++            case SO_DO_NOTHING:
++            case SO_EQUAL:
++                break;
++        }
++        visitFSObject(fsObj, [](const FolderPair&) {},
++                      [&](const FilePair& file)
++        {
++            const uint64_t szL = file.isEmpty<SelectSide::left >() ? 0 : file.getFileSize<SelectSide::left >();
++            const uint64_t szR = file.isEmpty<SelectSide::right>() ? 0 : file.getFileSize<SelectSide::right>();
++            sum.totalBytes += std::max(szL, szR);
++        },
++                      [](const SymlinkPair&) {});
++    };
++
++    for (const std::weak_ptr<FileSystemObject>& objRef : filteredRef_)
+         if (const FileSystemObject* fsObj = objRef.lock().get())
+-            if (pred(*fsObj))
++        {
++            parentsBuf.clear();
++            const ContainerObject* collapsedAnc = nullptr;
++            for (const FileSystemObject* fsObj2 = fsObj;;)
+             {
+-                const size_t row = viewRef_.size();
++                const ContainerObject& parent = fsObj2->parent();
++                parentsBuf.push_back(&parent);
++                if (collapsedGroups_.contains(&parent))
++                    collapsedAnc = &parent; // keep outermost collapsed ancestor
+ 
+-                //save row position for direct random access to FilePair or FolderPair
+-                rowPositions_.emplace(fsObj, row); //costs: 0.28 µs per call - MSVC based on std::set
++                fsObj2 = dynamic_cast<const FolderPair*>(&parent);
++                if (!fsObj2)
++                    break;
++            }
+ 
+-                parentsBuf.clear();
+-                for (const FileSystemObject* fsObj2 = fsObj;;)
+-                {
+-                    const ContainerObject& parent = fsObj2->parent();
+-                    parentsBuf.push_back(&parent);
+-
+-                    fsObj2 = dynamic_cast<const FolderPair*>(&parent);
+-                    if (!fsObj2)
+-                        break;
+-                }
+-
+-                //save row position to identify first child *on sorted subview* of FolderPair or BaseFolderPair in case latter are filtered out
+-                for (const ContainerObject* parent : parentsBuf)
+-                    if (const auto [it, inserted] = rowPositionsFirstChild_.emplace(parent, row);
+-                        !inserted) //=> parents further up in hierarchy already inserted!
+-                        break;
+-
+-                //------ save info to aggregate rows by parent folders ------
+-                if (const auto folder = dynamic_cast<const FolderPair*>(fsObj))
+-                {
+-                    groupStartObj = folder;
+-                    groupDetails_.push_back({row});
+-                }
+-                else if (&fsObj->parent() != groupStartObj)
+-                {
+-                    groupStartObj = &fsObj->parent();
+-                    groupDetails_.push_back({row});
+-                }
+-                assert(!groupDetails_.empty());
+-                const size_t groupIdx = groupDetails_.size() - 1;
+-                //-----------------------------------------------------------
+-                viewRef_.push_back({objRef, groupIdx});
++            if (collapsedAnc)
++            {
++                accumulateSummary(collapsedAnc, *fsObj);
++                if (collapsedHeaderShown.contains(collapsedAnc))
++                    continue; // hidden under collapsed folder header
++                collapsedHeaderShown.insert(collapsedAnc);
+             }
++            else if (const auto folder = dynamic_cast<const FolderPair*>(fsObj);
++                     folder && collapsedGroups_.contains(folder))
++            {
++                collapsedHeaderShown.insert(folder);
++            }
++
++            const size_t row = viewRef_.size();
++
++            //save row position for direct random access to FilePair or FolderPair
++            rowPositions_.emplace(fsObj, row);
++
++            //save row position to identify first child *on sorted subview* of FolderPair or BaseFolderPair in case latter are filtered out
++            for (const ContainerObject* parent : parentsBuf)
++                if (const auto [it, inserted] = rowPositionsFirstChild_.emplace(parent, row);
++                    !inserted)
++                    break;
++
++            //------ save info to aggregate rows by parent folders ------
++            if (const auto folder = dynamic_cast<const FolderPair*>(fsObj))
++            {
++                groupStartObj = folder;
++                groupDetails_.push_back({row});
++            }
++            else if (&fsObj->parent() != groupStartObj)
++            {
++                groupStartObj = &fsObj->parent();
++                groupDetails_.push_back({row});
++            }
++            assert(!groupDetails_.empty());
++            const size_t groupIdx = groupDetails_.size() - 1;
++            //-----------------------------------------------------------
++            viewRef_.push_back({objRef, groupIdx});
++        }
++}
++
++
++std::optional<FileView::CollapsedGroupSummary> FileView::getCollapsedSummary(const ContainerObject* conObj) const
++{
++    if (!conObj)
++        return std::nullopt;
++    auto it = collapsedSummaries_.find(conObj);
++    if (it == collapsedSummaries_.end())
++        return std::nullopt;
++    return it->second;
++}
++
++
++void FileView::toggleGroupCollapsed(const ContainerObject* conObj)
++{
++    if (!conObj)
++        return;
++    if (!collapsedGroups_.erase(conObj))
++        collapsedGroups_.insert(conObj);
++    rebuildVisibleRows();
++}
++
++
++void FileView::collapseAllGroups()
++{
++    for (const std::weak_ptr<FileSystemObject>& objRef : filteredRef_)
++        if (const FileSystemObject* fsObj = objRef.lock().get())
++            if (const auto* parentFolder = dynamic_cast<const FolderPair*>(&fsObj->parent()))
++                collapsedGroups_.insert(parentFolder);
++    rebuildVisibleRows();
++}
++
++
++void FileView::expandAllGroups()
++{
++    if (collapsedGroups_.empty())
++        return;
++    collapsedGroups_.clear();
++    rebuildVisibleRows();
+ }
+ 
+ 
+@@ -359,6 +469,8 @@
+     //remove rows that have been deleted meanwhile
+     std::erase_if(sortedRef_, [&](const std::weak_ptr<FileSystemObject>& objRef) { return objRef.expired(); });
+ 
++    filteredRef_           .clear();
++    collapsedSummaries_    .clear();
+     viewRef_               .clear();
+     groupDetails_          .clear();
+     rowPositions_          .clear();
+@@ -775,6 +887,8 @@
+ 
+ void FileView::sortView(ColumnTypeRim type, ItemPathFormat pathFmt, bool onLeft, bool ascending)
+ {
++    filteredRef_           .clear();
++    collapsedSummaries_    .clear();
+     viewRef_               .clear();
+     groupDetails_          .clear();
+     rowPositions_          .clear();
+@@ -833,6 +947,8 @@
+ 
+ void FileView::sortView(ColumnTypeCenter type, bool ascending)
+ {
++    filteredRef_           .clear();
++    collapsedSummaries_    .clear();
+     viewRef_               .clear();
+     groupDetails_          .clear();
+     rowPositions_          .clear();
+diff --git a/FreeFileSync/Source/ui/file_grid.cpp b/FreeFileSync/Source/ui/file_grid.cpp
+--- a/FreeFileSync/Source/ui/file_grid.cpp
++++ b/FreeFileSync/Source/ui/file_grid.cpp
+@@ -34,23 +34,45 @@
+ //let's NOT create wxWidgets objects statically:
+ wxColor getColorSyncBlue(bool faint)
+ {
+-    if (faint) return {0xed, 0xee, 0xff}; //faint blue
++    const bool dark = wxSystemSettings::GetAppearance().IsDark();
++    if (faint)
++        return dark ? wxColor{0x1b, 0x2a, 0x42} : wxColor{0xed, 0xf2, 0xff};
+ 
+-    return wxSystemSettings::GetAppearance().IsDark() ? wxColor{0x80, 0x94, 0xfe} /*medium blue*/ :
+-           wxColor{0xb9, 0xbc, 0xff} /*light blue*/;
++    return dark ? wxColor{0x23, 0x47, 0x73} /*calm steel blue*/ :
++           wxColor{0xc9, 0xde, 0xff} /*soft blue*/;
+ }
+ 
+ wxColor getColorSyncGreen(bool faint)
+ {
++    const bool dark = wxSystemSettings::GetAppearance().IsDark();
+     if (faint)
+-        return {0xf1, 0xff, 0xed}; //faint green
++        return dark ? wxColor{0x17, 0x33, 0x24} : wxColor{0xeb, 0xfb, 0xef};
++
++    return dark ? wxColor{0x1c, 0x4d, 0x32} /*calm emerald*/ :
++           wxColor{0xc6, 0xf2, 0xd4} /*soft emerald*/;
++}
++
++wxColor getColorSyncDelete()
++{
++    return wxSystemSettings::GetAppearance().IsDark() ? wxColor{0x5c, 0x22, 0x26} /*calm crimson*/ :
++           wxColor{0xfc, 0xd4, 0xd6} /*soft crimson*/;
++}
+ 
+-    return wxSystemSettings::GetAppearance().IsDark() ? wxColor{0x6c, 0xfb, 0x53} /*medium green*/ :
+-           wxColor{0xc4, 0xff, 0xb9} /*light green*/;
++wxColor getColorConflictBackground(bool faint)
++{
++    const bool dark = wxSystemSettings::GetAppearance().IsDark();
++    if (faint)
++        return dark ? wxColor{0x38, 0x2d, 0x14} : wxColor{0xfe, 0xfe, 0xda};
++    return dark ? wxColor{0x5c, 0x43, 0x16} : wxColor{247, 252, 62};
+ }
+ 
+-wxColor getColorConflictBackground (bool faint) { if (faint) return {0xfe, 0xfe, 0xda}; return {247, 252,  62}; } //yellow
+-wxColor getColorDifferentBackground(bool faint) { if (faint) return {0xff, 0xed, 0xee}; return {255, 185, 187}; } //red
++wxColor getColorDifferentBackground(bool faint)
++{
++    const bool dark = wxSystemSettings::GetAppearance().IsDark();
++    if (faint)
++        return dark ? wxColor{0x38, 0x1d, 0x20} : wxColor{0xff, 0xed, 0xee};
++    return dark ? wxColor{0x5c, 0x22, 0x26} : wxColor{255, 185, 187};
++}
+ 
+ wxColor getColorSymlinkBackground() { return {238, 201, 0}; } //orange
+ 
+@@ -131,20 +153,22 @@
+     switch (so)
+     {
+         case SO_CREATE_LEFT:
+-        case SO_OVERWRITE_LEFT:
+-        case SO_DELETE_LEFT:
+-        case SO_MOVE_LEFT_FROM:
++        case SO_CREATE_RIGHT:
+         case SO_MOVE_LEFT_TO:
++        case SO_MOVE_RIGHT_TO:
++            return getColorSyncGreen(false /*faint*/);
++
++        case SO_OVERWRITE_LEFT:
++        case SO_OVERWRITE_RIGHT:
+         case SO_RENAME_LEFT:
++        case SO_RENAME_RIGHT:
+             return getColorSyncBlue(false /*faint*/);
+ 
+-        case SO_CREATE_RIGHT:
+-        case SO_OVERWRITE_RIGHT:
++        case SO_DELETE_LEFT:
+         case SO_DELETE_RIGHT:
++        case SO_MOVE_LEFT_FROM:
+         case SO_MOVE_RIGHT_FROM:
+-        case SO_MOVE_RIGHT_TO:
+-        case SO_RENAME_RIGHT:
+-            return getColorSyncGreen(false /*faint*/);
++            return getColorSyncDelete();
+ 
+         case SO_DO_NOTHING:
+             return getColorInactiveBack();
+@@ -539,8 +563,22 @@
+ 
+                     case ColumnTypeRim::size:
+                         visitFSObject(*fsObj, [&](const FolderPair& folder) { /*value = L'<' + _("Folder") + L'>'; -> redundant!? */ },
+-                                      [&](const FilePair& file) { value = formatNumber(file.getFileSize<side>()); },
+-                                      //[&](const FilePair& file) { value = numberTo<std::wstring>(file.getFilePrint<side>()); }, // -> test file id
++                                      [&](const FilePair& file)
++                        {
++                            value = formatNumber(file.getFileSize<side>());
++                            constexpr SelectSide otherSide = side == SelectSide::left ? SelectSide::right : SelectSide::left;
++                            if (!file.isEmpty<otherSide>())
++                            {
++                                const uint64_t szThis  = file.getFileSize<side>();
++                                const uint64_t szOther = file.getFileSize<otherSide>();
++                                if (szThis != szOther)
++                                {
++                                    const bool larger = szThis > szOther;
++                                    const uint64_t diff = larger ? (szThis - szOther) : (szOther - szThis);
++                                    value += std::wstring(larger ? L" (+" : L" (-") + formatFilesizeShort(diff) + L")";
++                                }
++                            }
++                        },
+                                       [&](const SymlinkPair& symlink) { value = L'<' + _("Symlink") + L'>'; });
+                         break;
+ 
+@@ -1094,7 +1132,11 @@
+                                 drawRectangleBorder(dc, rectGroupNameBack, mouseHighlightColor_, dipToWxsize(1));
+ 
+                             if (!pdi.folderGroupObj->isEmpty<side>())
+-                                drawCellText(dc, rectGroupName, groupName, wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, &getTextExtentBuffered(dc, groupName));
++                            {
++                                const bool collapsed = getDataView().isGroupCollapsed(pdi.folderGroupObj);
++                                const std::wstring displayGroupName = (collapsed ? L"\u25B8 " : L"\u25BE ") + groupName;
++                                drawCellText(dc, rectGroupName, displayGroupName, wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, &getTextExtentBuffered(dc, displayGroupName));
++                            }
+                         }
+                     }
+ 
+@@ -1108,7 +1150,33 @@
+                     drawRectangleBorder(dc, rectBorder, borderCol, dipToWxsize(1), wxBOTTOM);
+                     //-------------------------------------------------------------------------
+ 
+-                    if (!itemName.empty())
++                    const bool isCollapsedGroup = pdi.folderGroupObj && getDataView().isGroupCollapsed(pdi.folderGroupObj);
++                    if (isCollapsedGroup)
++                    {
++                        if (rectGroup.width > 0)
++                        {
++                            rectGroupItems.x     += 2 * gapSize_;
++                            rectGroupItems.width -= 2 * gapSize_;
++                            drawRectangleBorder(dc, rectGroupItems, getColorGridLine(), dipToWxsize(1), wxLEFT);
++                            rectGroupItems.x     += dipToWxsize(1) + gapSize_;
++                            rectGroupItems.width -= dipToWxsize(1) + gapSize_;
++                        }
++                        if (const auto sum = getDataView().getCollapsedSummary(pdi.folderGroupObj))
++                        {
++                            std::wstring badge = formatNumber(sum->hiddenItems) + L" items";
++                            std::wstring parts;
++                            if (sum->creates   > 0) parts += (parts.empty() ? L"" : L"  ") + std::wstring(L"+") + formatNumber(sum->creates);
++                            if (sum->updates   > 0) parts += (parts.empty() ? L"" : L"  ") + std::wstring(L"\u2192") + formatNumber(sum->updates);
++                            if (sum->deletes   > 0) parts += (parts.empty() ? L"" : L"  ") + std::wstring(L"\u2212") + formatNumber(sum->deletes);
++                            if (sum->conflicts > 0) parts += (parts.empty() ? L"" : L"  ") + std::wstring(L"!") + formatNumber(sum->conflicts);
++                            if (sum->totalBytes > 0) parts += (parts.empty() ? L"" : L"  \u2022  ") + formatFilesizeShort(sum->totalBytes);
++                            if (!parts.empty())
++                                badge += L"  [" + parts + L"]";
++                            wxDCTextColourChanger badgeCol(dc, getColorInactiveText());
++                            drawCellText(dc, rectGroupItems, badge, wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, &getTextExtentBuffered(dc, badge));
++                        }
++                    }
++                    else if (!itemName.empty())
+                     {
+                         //draw group/items separation line
+                         if (rectGroup.width > 0)
+@@ -1884,24 +1952,15 @@
+         event.Skip();
+     }
+ 
+-    void onGridClickRim(GridClickEvent& event, Grid& grid)
++    void onGridClickRim(GridClickEvent& event, Grid& /*grid*/)
+     {
+         if (static_cast<HoverAreaGroup>(event.hoverArea_) == HoverAreaGroup::groupName)
+             if (const FileView::PathDrawInfo pdi = provCenter_.getDataView().getDrawInfo(event.row_);
+-                pdi.fsObj)
++                pdi.folderGroupObj)
+             {
+-                const ptrdiff_t topRowOld = grid.getRowAtWinPos(0);
+-                grid.makeRowVisible(pdi.groupFirstRow);
+-                const ptrdiff_t topRowNew = grid.getRowAtWinPos(0);
+-
+-                if (topRowNew != topRowOld) //=> grid was scrolled: prevent AddPendingEvent() recursion!
+-                {
+-                    assert(topRowNew == makeSigned(pdi.groupFirstRow));
+-                    assert(topRowNew == grid.getRowAtWinPos((event.mousePos_ - grid.getMainWin().GetPosition()).y));
+-                    //don't waste a click: simulate start of new selection at Grid::MainWin-relative position (0/0):
+-                    grid.getMainWin().GetEventHandler()->AddPendingEvent(wxMouseEvent(wxEVT_LEFT_DOWN));
+-                    return;
+-                }
++                provCenter_.getDataView().toggleGroupCollapsed(pdi.folderGroupObj);
++                filegrid::refresh(gridL_, gridC_, gridR_);
++                return;
+             }
+         event.Skip();
+     }
+diff --git a/FreeFileSync/Source/ui/main_dlg.cpp b/FreeFileSync/Source/ui/main_dlg.cpp
+--- a/FreeFileSync/Source/ui/main_dlg.cpp
++++ b/FreeFileSync/Source/ui/main_dlg.cpp
+@@ -2917,6 +2917,18 @@
+ 
+     menu.addItem(_("&Delete") + L"\t(Shift+)Del", [&] { deleteSelectedFiles(selectionL, selectionR, true /*moveToRecycler*/); }, imgTrashSmall_, itemsSelected > 0);
+ 
++    menu.addSeparator();
++    menu.addItem(L"Collapse All Folders", [&]
++    {
++        filegrid::getDataView(*m_gridMainC).collapseAllGroups();
++        filegrid::refresh(*m_gridMainL, *m_gridMainC, *m_gridMainR);
++    });
++    menu.addItem(L"Expand All Folders", [&]
++    {
++        filegrid::getDataView(*m_gridMainC).expandAllGroups();
++        filegrid::refresh(*m_gridMainL, *m_gridMainC, *m_gridMainR);
++    }, wxNullImage, filegrid::getDataView(*m_gridMainC).hasCollapsedGroups());
++
+     menu.popup(leftSide ? *m_gridMainL : *m_gridMainR, mousePos);
+ }
+ 

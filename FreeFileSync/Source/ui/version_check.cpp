@@ -180,8 +180,8 @@ bool fff::haveNewerVersionOnline(const std::string& onlineVersion)
     const std::vector<size_t> current = parseVersion(ffsVersion);
     const std::vector<size_t> online  = parseVersion(onlineVersion);
 
-    if (online.empty() || online[0] == 0) //online version string may be "Unknown", see automaticUpdateCheckEval() below!
-        return true;
+    if (online.empty() || online[0] == 0) //never flag <unknown version> or failed checks as a newer update!
+        return false;
 
     return online > current; //std::vector compares lexicographically
 }
@@ -209,7 +209,8 @@ void fff::checkForUpdateNow(wxWindow& parent, std::string& lastOnlineVersion)
     {
         if (internetIsAlive())
         {
-            lastOnlineVersion = getUnknownVersionTag();
+            if (lastOnlineVersion.empty() || lastOnlineVersion == getUnknownVersionTag())
+                lastOnlineVersion = ffsVersion;
 
             switch (showConfirmationDialog(&parent, DialogInfoType::error, PopupDialogCfg().
                                            setTitle(_("Check for Software Updates")).
@@ -308,32 +309,10 @@ void fff::automaticUpdateCheckEval(wxWindow& parent, time_t& lastUpdateCheck, st
     }
     else
     {
-        if (result.internetIsAlive)
-        {
-            if (lastOnlineVersion != getUnknownVersionTag())
-                switch (showConfirmationDialog(&parent, DialogInfoType::error, PopupDialogCfg().
-                                               setTitle(_("Check for Software Updates")).
-                                               setMainInstructions(_("Cannot find current FreeFileSync version number online. A newer version is likely available. Check manually now?")).
-                                               setDetailInstructions(result.error->toString()),
-                                               _("&Check"), _("&Retry")))
-                {
-                    case ConfirmationButton2::accept:
-                        lastOnlineVersion = getUnknownVersionTag();
-                        openBrowserForDownload(&parent);
-                        break;
-                    case ConfirmationButton2::accept2: //retry
-                        automaticUpdateCheckEval(parent, lastUpdateCheck, lastOnlineVersion,
-                                                 automaticUpdateCheckRunAsync(automaticUpdateCheckPrepare(parent).ref()).ref()); //retry via recursion!!!
-                        break;
-                    case ConfirmationButton2::cancel:
-                        lastOnlineVersion = getUnknownVersionTag();
-                        break;
-                }
-        }
-        else //no internet connection
-        {
-            if (lastOnlineVersion.empty())
-                lastOnlineVersion = ffsVersion;
-        }
+        // Avoid popping up an error dialog or persisting "<unknown version>" on background checks
+        // (e.g. before the first GitHub Release is published or during transient API rate limits).
+        lastUpdateCheck = getVersionCheckCurrentTime();
+        if (lastOnlineVersion.empty() || lastOnlineVersion == getUnknownVersionTag())
+            lastOnlineVersion = ffsVersion;
     }
 }

@@ -2917,6 +2917,18 @@ void MainDialog::onGridContextRim(const std::vector<FileSystemObject*>& selectio
 
     menu.addItem(_("&Delete") + L"\t(Shift+)Del", [&] { deleteSelectedFiles(selectionL, selectionR, true /*moveToRecycler*/); }, imgTrashSmall_, itemsSelected > 0);
 
+    menu.addSeparator();
+    menu.addItem(L"Collapse All Folders", [&]
+    {
+        filegrid::getDataView(*m_gridMainC).collapseAllGroups();
+        filegrid::refresh(*m_gridMainL, *m_gridMainC, *m_gridMainR);
+    });
+    menu.addItem(L"Expand All Folders", [&]
+    {
+        filegrid::getDataView(*m_gridMainC).expandAllGroups();
+        filegrid::refresh(*m_gridMainL, *m_gridMainC, *m_gridMainR);
+    }, wxNullImage, filegrid::getDataView(*m_gridMainC).hasCollapsedGroups());
+
     menu.popup(leftSide ? *m_gridMainL : *m_gridMainR, mousePos);
 }
 

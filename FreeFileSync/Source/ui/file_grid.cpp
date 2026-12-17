@@ -34,23 +34,45 @@ namespace
 //let's NOT create wxWidgets objects statically:
 wxColor getColorSyncBlue(bool faint)
 {
-    if (faint) return {0xed, 0xee, 0xff}; //faint blue
+    const bool dark = wxSystemSettings::GetAppearance().IsDark();
+    if (faint)
+        return dark ? wxColor{0x1b, 0x2a, 0x42} : wxColor{0xed, 0xf2, 0xff};
 
-    return wxSystemSettings::GetAppearance().IsDark() ? wxColor{0x80, 0x94, 0xfe} /*medium blue*/ :
-           wxColor{0xb9, 0xbc, 0xff} /*light blue*/;
+    return dark ? wxColor{0x23, 0x47, 0x73} /*calm steel blue*/ :
+           wxColor{0xc9, 0xde, 0xff} /*soft blue*/;
 }
 
 wxColor getColorSyncGreen(bool faint)
 {
+    const bool dark = wxSystemSettings::GetAppearance().IsDark();
     if (faint)
-        return {0xf1, 0xff, 0xed}; //faint green
+        return dark ? wxColor{0x17, 0x33, 0x24} : wxColor{0xeb, 0xfb, 0xef};
 
-    return wxSystemSettings::GetAppearance().IsDark() ? wxColor{0x6c, 0xfb, 0x53} /*medium green*/ :
-           wxColor{0xc4, 0xff, 0xb9} /*light green*/;
+    return dark ? wxColor{0x1c, 0x4d, 0x32} /*calm emerald*/ :
+           wxColor{0xc6, 0xf2, 0xd4} /*soft emerald*/;
 }
 
-wxColor getColorConflictBackground (bool faint) { if (faint) return {0xfe, 0xfe, 0xda}; return {247, 252,  62}; } //yellow
-wxColor getColorDifferentBackground(bool faint) { if (faint) return {0xff, 0xed, 0xee}; return {255, 185, 187}; } //red
+wxColor getColorSyncDelete()
+{
+    return wxSystemSettings::GetAppearance().IsDark() ? wxColor{0x5c, 0x22, 0x26} /*calm crimson*/ :
+           wxColor{0xfc, 0xd4, 0xd6} /*soft crimson*/;
+}
+
+wxColor getColorConflictBackground(bool faint)
+{
+    const bool dark = wxSystemSettings::GetAppearance().IsDark();
+    if (faint)
+        return dark ? wxColor{0x38, 0x2d, 0x14} : wxColor{0xfe, 0xfe, 0xda};
+    return dark ? wxColor{0x5c, 0x43, 0x16} : wxColor{247, 252, 62};
+}
+
+wxColor getColorDifferentBackground(bool faint)
+{
+    const bool dark = wxSystemSettings::GetAppearance().IsDark();
+    if (faint)
+        return dark ? wxColor{0x38, 0x1d, 0x20} : wxColor{0xff, 0xed, 0xee};
+    return dark ? wxColor{0x5c, 0x22, 0x26} : wxColor{255, 185, 187};
+}
 
 wxColor getColorSymlinkBackground() { return {238, 201, 0}; } //orange
 
@@ -131,20 +153,22 @@ wxColor getBackGroundColorSyncAction(SyncOperation so)
     switch (so)
     {
         case SO_CREATE_LEFT:
-        case SO_OVERWRITE_LEFT:
-        case SO_DELETE_LEFT:
-        case SO_MOVE_LEFT_FROM:
+        case SO_CREATE_RIGHT:
         case SO_MOVE_LEFT_TO:
+        case SO_MOVE_RIGHT_TO:
+            return getColorSyncGreen(false /*faint*/);
+
+        case SO_OVERWRITE_LEFT:
+        case SO_OVERWRITE_RIGHT:
         case SO_RENAME_LEFT:
+        case SO_RENAME_RIGHT:
             return getColorSyncBlue(false /*faint*/);
 
-        case SO_CREATE_RIGHT:
-        case SO_OVERWRITE_RIGHT:
+        case SO_DELETE_LEFT:
         case SO_DELETE_RIGHT:
+        case SO_MOVE_LEFT_FROM:
         case SO_MOVE_RIGHT_FROM:
-        case SO_MOVE_RIGHT_TO:
-        case SO_RENAME_RIGHT:
-            return getColorSyncGreen(false /*faint*/);
+            return getColorSyncDelete();
 
         case SO_DO_NOTHING:
             return getColorInactiveBack();
@@ -539,8 +563,22 @@ private:
 
                     case ColumnTypeRim::size:
                         visitFSObject(*fsObj, [&](const FolderPair& folder) { /*value = L'<' + _("Folder") + L'>'; -> redundant!? */ },
-                                      [&](const FilePair& file) { value = formatNumber(file.getFileSize<side>()); },
-                                      //[&](const FilePair& file) { value = numberTo<std::wstring>(file.getFilePrint<side>()); }, // -> test file id
+                                      [&](const FilePair& file)
+                        {
+                            value = formatNumber(file.getFileSize<side>());
+                            constexpr SelectSide otherSide = side == SelectSide::left ? SelectSide::right : SelectSide::left;
+                            if (!file.isEmpty<otherSide>())
+                            {
+                                const uint64_t szThis  = file.getFileSize<side>();
+                                const uint64_t szOther = file.getFileSize<otherSide>();
+                                if (szThis != szOther)
+                                {
+                                    const bool larger = szThis > szOther;
+                                    const uint64_t diff = larger ? (szThis - szOther) : (szOther - szThis);
+                                    value += std::wstring(larger ? L" (+" : L" (-") + formatFilesizeShort(diff) + L")";
+                                }
+                            }
+                        },
                                       [&](const SymlinkPair& symlink) { value = L'<' + _("Symlink") + L'>'; });
                         break;
 
@@ -1094,7 +1132,11 @@ private:
                                 drawRectangleBorder(dc, rectGroupNameBack, mouseHighlightColor_, dipToWxsize(1));
 
                             if (!pdi.folderGroupObj->isEmpty<side>())
-                                drawCellText(dc, rectGroupName, groupName, wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, &getTextExtentBuffered(dc, groupName));
+                            {
+                                const bool collapsed = getDataView().isGroupCollapsed(pdi.folderGroupObj);
+                                const std::wstring displayGroupName = (collapsed ? L"\u25B8 " : L"\u25BE ") + groupName;
+                                drawCellText(dc, rectGroupName, displayGroupName, wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, &getTextExtentBuffered(dc, displayGroupName));
+                            }
                         }
                     }
 
@@ -1108,7 +1150,33 @@ private:
                     drawRectangleBorder(dc, rectBorder, borderCol, dipToWxsize(1), wxBOTTOM);
                     //-------------------------------------------------------------------------
 
-                    if (!itemName.empty())
+                    const bool isCollapsedGroup = pdi.folderGroupObj && getDataView().isGroupCollapsed(pdi.folderGroupObj);
+                    if (isCollapsedGroup)
+                    {
+                        if (rectGroup.width > 0)
+                        {
+                            rectGroupItems.x     += 2 * gapSize_;
+                            rectGroupItems.width -= 2 * gapSize_;
+                            drawRectangleBorder(dc, rectGroupItems, getColorGridLine(), dipToWxsize(1), wxLEFT);
+                            rectGroupItems.x     += dipToWxsize(1) + gapSize_;
+                            rectGroupItems.width -= dipToWxsize(1) + gapSize_;
+                        }
+                        if (const auto sum = getDataView().getCollapsedSummary(pdi.folderGroupObj))
+                        {
+                            std::wstring badge = formatNumber(sum->hiddenItems) + L" items";
+                            std::wstring parts;
+                            if (sum->creates   > 0) parts += (parts.empty() ? L"" : L"  ") + std::wstring(L"+") + formatNumber(sum->creates);
+                            if (sum->updates   > 0) parts += (parts.empty() ? L"" : L"  ") + std::wstring(L"\u2192") + formatNumber(sum->updates);
+                            if (sum->deletes   > 0) parts += (parts.empty() ? L"" : L"  ") + std::wstring(L"\u2212") + formatNumber(sum->deletes);
+                            if (sum->conflicts > 0) parts += (parts.empty() ? L"" : L"  ") + std::wstring(L"!") + formatNumber(sum->conflicts);
+                            if (sum->totalBytes > 0) parts += (parts.empty() ? L"" : L"  \u2022  ") + formatFilesizeShort(sum->totalBytes);
+                            if (!parts.empty())
+                                badge += L"  [" + parts + L"]";
+                            wxDCTextColourChanger badgeCol(dc, getColorInactiveText());
+                            drawCellText(dc, rectGroupItems, badge, wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, &getTextExtentBuffered(dc, badge));
+                        }
+                    }
+                    else if (!itemName.empty())
                     {
                         //draw group/items separation line
                         if (rectGroup.width > 0)
@@ -1884,24 +1952,15 @@ private:
         event.Skip();
     }
 
-    void onGridClickRim(GridClickEvent& event, Grid& grid)
+    void onGridClickRim(GridClickEvent& event, Grid& /*grid*/)
     {
         if (static_cast<HoverAreaGroup>(event.hoverArea_) == HoverAreaGroup::groupName)
             if (const FileView::PathDrawInfo pdi = provCenter_.getDataView().getDrawInfo(event.row_);
-                pdi.fsObj)
+                pdi.folderGroupObj)
             {
-                const ptrdiff_t topRowOld = grid.getRowAtWinPos(0);
-                grid.makeRowVisible(pdi.groupFirstRow);
-                const ptrdiff_t topRowNew = grid.getRowAtWinPos(0);
-
-                if (topRowNew != topRowOld) //=> grid was scrolled: prevent AddPendingEvent() recursion!
-                {
-                    assert(topRowNew == makeSigned(pdi.groupFirstRow));
-                    assert(topRowNew == grid.getRowAtWinPos((event.mousePos_ - grid.getMainWin().GetPosition()).y));
-                    //don't waste a click: simulate start of new selection at Grid::MainWin-relative position (0/0):
-                    grid.getMainWin().GetEventHandler()->AddPendingEvent(wxMouseEvent(wxEVT_LEFT_DOWN));
-                    return;
-                }
+                provCenter_.getDataView().toggleGroupCollapsed(pdi.folderGroupObj);
+                filegrid::refresh(gridL_, gridC_, gridR_);
+                return;
             }
         event.Skip();
     }

@@ -5,6 +5,7 @@
 #include <zen/file_io.h>
 #include "win32_common.h"
 #include "../vss_snapshot.h"
+#include "cloud_hydrate_win32.h"
 
 using namespace zen;
 
@@ -87,8 +88,11 @@ std::pair<FileBase::FileHandle, FileStatWin32> openHandleForRead(const Zstring& 
         if ((cloudFad.dwFileAttributes & (FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS |
                                           FILE_ATTRIBUTE_RECALL_ON_OPEN |
                                           FILE_ATTRIBUTE_OFFLINE)) != 0)
-            throw FileError(replaceCpy(_("Cannot open file %x."), L"%x", fmtPath(filePath)),
-                            L"OneDrive / cloud-only placeholder is not downloaded to this device. Right-click the file or folder in Explorer and choose \"Always keep on this device\" to sync it.");
+        {
+            std::wstring failReason;
+            if (!ffs_win32::hydrateCloudPlaceholderW(wPath, nullptr, failReason))
+                throw FileError(replaceCpy(_("Cannot open file %x."), L"%x", fmtPath(filePath)), failReason);
+        }
     }
 
     HANDLE hFile = ::CreateFileW(wPath.c_str(),

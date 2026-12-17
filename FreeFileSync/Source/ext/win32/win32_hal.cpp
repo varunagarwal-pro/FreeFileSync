@@ -2,6 +2,7 @@
 
 #include "win32_hal.h"
 #include "vss_snapshot.h"
+#include "port/cloud_hydrate_win32.h"
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -341,8 +342,12 @@ bool ext::win32::fastCopyFileW(const Zstring& sourceFile,
     if (::GetFileAttributesExW(srcW.c_str(), GetFileExInfoStandard, &srcFad))
     {
         if (isCloudOnlyPlaceholder(srcFad.dwFileAttributes))
-            throw FileError(replaceCpy(_("Cannot read file %x."), L"%x", fmtPath(sourceFile)),
-                            L"OneDrive / cloud-only placeholder is not downloaded to this device. Right-click the file or folder in Explorer and choose \"Always keep on this device\" to sync it.");
+        {
+            std::wstring failReason;
+            if (!ffs_win32::hydrateCloudPlaceholderW(srcW, notifyUnbufferedIO, failReason))
+                throw FileError(replaceCpy(_("Cannot read file %x."), L"%x", fmtPath(sourceFile)), failReason);
+            ::GetFileAttributesExW(srcW.c_str(), GetFileExInfoStandard, &srcFad);
+        }
 
         // Locally hydrated OneDrive / Cloud Filter files carry FILE_ATTRIBUTE_REPARSE_POINT.
         // Use a direct no-recall stream copy to avoid CopyFileExW stalls on cldflt.sys.

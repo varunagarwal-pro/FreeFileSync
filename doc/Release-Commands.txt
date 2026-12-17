@@ -1,0 +1,56 @@
+========================================================================
+FreeFileSync Modern Portable Fork - Release Commands
+========================================================================
+
+WHY A REGULAR PUSH DOES NOT CREATE A RELEASE
+------------------------------------------------------------------------
+Pushing to `main` builds and tests Linux x64 and Windows x64 (producing
+workflow artifacts), but GitHub only publishes a Release when:
+  1. You push a NEW tag starting with `v` (e.g., `v14.14-portable`), OR
+  2. You run the workflow manually from GitHub Actions (`Run workflow`).
+
+Note: Pushing a tag that ALREADY exists on GitHub (`v14.14`) does nothing.
+Using the `-portable` suffix avoids colliding with upstream tags like `v14.14`.
+
+
+1. PUBLISH A NEW RELEASE (RECOMMENDED: -portable CONVENTION)
+------------------------------------------------------------------------
+Commands:
+  git tag v&lt;version&gt;-portable
+  git push origin v&lt;version&gt;-portable
+
+Example (first portable release for FreeFileSync 14.14):
+  git tag v14.14-portable
+  git push origin v14.14-portable
+
+Example (subsequent fix/rebuild for the same upstream version):
+  git tag v14.14-portable.1
+  git push origin v14.14-portable.1
+
+
+2. REPLACE / MOVE AN EXISTING TAG TO THE LATEST COMMIT
+------------------------------------------------------------------------
+Use this only if you want to reuse a tag that already exists on GitHub:
+
+  git tag -d v14.14-portable
+  git push origin :refs/tags/v14.14-portable
+  git tag v14.14-portable
+  git push origin v14.14-portable
+
+(To remove the old unused `v14.14` tag from GitHub if you no longer want it:)
+  git tag -d v14.14
+  git push origin :refs/tags/v14.14
+
+
+3. CHECK EXISTING TAGS ON GITHUB
+------------------------------------------------------------------------
+  git ls-remote --tags origin
+
+
+4. ONE-CLICK RELEASE FROM GITHUB UI (NO GIT TAG COMMANDS NEEDED)
+------------------------------------------------------------------------
+  1. Open your repo on GitHub -> Actions tab
+  2. Click "Build Portable Releases (Linux x64 & Windows x64)"
+  3. Click "Run workflow" (Branch: main)
+  4. Keep "Create/Update GitHub Release with portable .zip assets" checked
+  5. Enter release_tag (e.g., v14.14-portable) and click "Run workflow"
