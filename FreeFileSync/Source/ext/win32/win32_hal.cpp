@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <cstdio>
+#include <cwchar>
 #include <exception>
 #include <memory>
 #include <zen/file_error.h>

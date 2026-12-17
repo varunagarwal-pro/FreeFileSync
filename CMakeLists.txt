@@ -249,6 +249,8 @@ if(UNIX AND NOT APPLE)
         target_compile_definitions(FreeFileSync PRIVATE HAVE_SELINUX)
         target_link_libraries(FreeFileSync PRIVATE PkgConfig::SELINUX)
     endif()
+    target_link_options(FreeFileSync PRIVATE -Wl,-z,stack-size=16777216)
+    target_link_options(RealTimeSync PRIVATE -Wl,-z,stack-size=16777216)
     set_target_properties(FreeFileSync RealTimeSync PROPERTIES
         BUILD_RPATH "\$ORIGIN/lib"
         INSTALL_RPATH "\$ORIGIN/lib"
