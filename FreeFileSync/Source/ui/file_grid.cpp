@@ -1551,10 +1551,13 @@ public:
                 switch (static_cast<HoverAreaCenter>(rowHover))
                 {
                     case HoverAreaCenter::checkbox:
-                        if (const FileSystemObject* fsObj = getFsObject(clickInitRow))
+                        if (const FileView::PathDrawInfo pdi = getDataView().getDrawInfo(clickInitRow);
+                            pdi.fsObj)
                         {
-                            const bool setIncluded = !fsObj->isActive();
-                            CheckRowsEvent evt(rowFirst, rowLast, setIncluded);
+                            const bool targetActive = (pdi.folderGroupObj && getDataView().isGroupCollapsed(pdi.folderGroupObj))
+                                ? pdi.folderGroupObj->isActive()
+                                : pdi.fsObj->isActive();
+                            CheckRowsEvent evt(rowFirst, rowLast, !targetActive);
                             refGrid().GetEventHandler()->ProcessEvent(evt);
                         }
                         break;
@@ -1678,7 +1681,10 @@ private:
                 {
                     const bool drawMouseHover = static_cast<HoverAreaCenter>(rowHover) == HoverAreaCenter::checkbox;
 
-                    wxImage icon = loadImage(pdi.fsObj->isActive() ?
+                    const bool showChecked = (pdi.folderGroupObj && getDataView().isGroupCollapsed(pdi.folderGroupObj))
+                        ? pdi.folderGroupObj->isActive()
+                        : pdi.fsObj->isActive();
+                    wxImage icon = loadImage(showChecked ?
                                              (drawMouseHover ? "checkbox_true_hover"  : "checkbox_true") :
                                              (drawMouseHover ? "checkbox_false_hover" : "checkbox_false"));
                     if (!enabled)

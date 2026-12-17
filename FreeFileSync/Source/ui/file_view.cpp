@@ -462,11 +462,28 @@ std::vector<FileSystemObject*> FileView::getAllFileRef(const std::vector<size_t>
     const size_t viewSize = viewRef_.size();
 
     std::vector<FileSystemObject*> output;
+    output.reserve(rows.size());
 
     for (size_t pos : rows)
         if (pos < viewSize)
             if (const std::shared_ptr<FileSystemObject> fsObj = viewRef_[pos].objRef.lock())
+            {
+                // For a collapsed folder header whose own FolderPair row was filtered out,
+                // target the FolderPair itself so checking/unchecking applies to all nested
+                // subfolders and files recursively.
+                if (hasCollapsedGroups())
+                {
+                    FolderPair* folderObj = dynamic_cast<FolderPair*>(fsObj.get());
+                    if (!folderObj)
+                        folderObj = dynamic_cast<FolderPair*>(&fsObj->parent());
+                    if (folderObj && isGroupCollapsed(folderObj))
+                    {
+                        output.push_back(folderObj);
+                        continue;
+                    }
+                }
                 output.push_back(fsObj.get());
+            }
 
     return output;
 }
