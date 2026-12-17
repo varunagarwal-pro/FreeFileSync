@@ -1,8 +1,9 @@
 # Scratch, build, and local environment artifacts
-temp/
-TEMP/
-build*/
-dist/
+/temp/
+/TEMP/
+/build*/
+/dist/
+!FreeFileSync/Build/
 __pycache__/
 *.pyc
 *.pyo

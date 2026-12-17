@@ -421,6 +421,10 @@ def main() -> int:
                 return 1
 
     tmp_zip.replace(icons_zip)
+    animal_src = Path(__file__).resolve().parent / "Animal.dat"
+    animal_dst = icons_zip.parent / "Animal.dat"
+    if animal_src.exists() and not animal_dst.exists():
+        animal_dst.write_bytes(animal_src.read_bytes())
     print(f"Generated {len(entries)} Fluent HiDPI icons in {icons_zip} (all CRC32 verified).")
     return 0
 
