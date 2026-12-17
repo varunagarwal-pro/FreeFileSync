@@ -3,8 +3,8 @@
 Portable Bundle Verification & Smoke Test for FreeFileSync Fork.
 Validates:
   - Expected binaries, Resources, portable.flag, Data/, SHA256SUMS.txt
-  - True 64-bit binary format (ELF64 on Linux, PE32+ on Windows)
-  - SHA256SUMS.txt cryptographic match against extracted binaries
+  - True 64-bit x86_64/AMD64 binary format (ELF64 e_machine=0x3E on Linux, PE32+ Machine=0x8664 on Windows)
+  - SHA256SUMS.txt cryptographic match against extracted binaries (with normalized paths)
   - Icons.zip CRC32 integrity across all 200 entries
 """
 
@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import io
+import posixpath
 import struct
 import sys
 import zipfile
@@ -20,10 +21,22 @@ import zlib
 from pathlib import Path
 
 
+def normalize_zip_rel_path(raw_path: str) -> str:
+    cleaned = raw_path.strip().lstrip("*").replace("\\", "/")
+    if cleaned.startswith("./"):
+        cleaned = cleaned[2:]
+    return posixpath.normpath(cleaned)
+
+
 def verify_64bit_binary(data: bytes, platform: str, name: str) -> bool:
     if platform == "linux":
         if len(data) < 64 or data[:4] != b"\x7fELF" or data[4] != 2:
             print(f"FAIL: {name} is not a valid 64-bit ELF executable", file=sys.stderr)
+            return False
+        endian = "<" if data[5] == 1 else ">"
+        e_machine = struct.unpack_from(f"{endian}H", data, 18)[0]
+        if e_machine != 0x3E:  # EM_X86_64
+            print(f"FAIL: {name} is not x86_64 ELF (e_machine=0x{e_machine:04x})", file=sys.stderr)
             return False
     else:
         if len(data) < 0x40 or data[:2] != b"MZ":
@@ -32,6 +45,10 @@ def verify_64bit_binary(data: bytes, platform: str, name: str) -> bool:
         pe_off = struct.unpack_from("<I", data, 0x3C)[0]
         if len(data) < pe_off + 26 or data[pe_off : pe_off + 4] != b"PE\x00\x00":
             print(f"FAIL: {name} missing PE header", file=sys.stderr)
+            return False
+        machine = struct.unpack_from("<H", data, pe_off + 4)[0]
+        if machine != 0x8664:  # IMAGE_FILE_MACHINE_AMD64
+            print(f"FAIL: {name} is not AMD64 PE (machine=0x{machine:04x})", file=sys.stderr)
             return False
         opt_magic = struct.unpack_from("<H", data, pe_off + 24)[0]
         if opt_magic != 0x020B:  # PE32+ (64-bit)
@@ -64,12 +81,13 @@ def main() -> int:
 
     with zipfile.ZipFile(bundle_path, "r") as zf:
         names = zf.namelist()
+        norm_to_zip = {normalize_zip_rel_path(n): n for n in names}
         for req in required_suffixes:
             if not any(n.endswith(req) for n in names):
                 print(f"FAIL: Missing required portable entry ending with '{req}'", file=sys.stderr)
                 return 1
 
-        # 1. Verify 64-bit ELF64 / PE32+ headers
+        # 1. Verify 64-bit x86_64 ELF64 / AMD64 PE32+ headers
         for bin_suffix in (f"Bin/FreeFileSync{exe_ext}", f"Bin/RealTimeSync{exe_ext}"):
             entry = next(n for n in names if n.endswith(bin_suffix))
             if not verify_64bit_binary(zf.read(entry), args.platform, entry):
@@ -83,13 +101,13 @@ def main() -> int:
             if not line:
                 continue
             expected_hex, rel_path = line.split(None, 1)
-            rel_path = rel_path.lstrip("*")
-            if rel_path not in names:
-                print(f"FAIL: SHA256SUMS entry not in zip: {rel_path}", file=sys.stderr)
+            norm_path = normalize_zip_rel_path(rel_path)
+            if norm_path not in norm_to_zip:
+                print(f"FAIL: SHA256SUMS entry not in zip: {rel_path} (normalized: {norm_path})", file=sys.stderr)
                 return 1
-            actual_hex = hashlib.sha256(zf.read(rel_path)).hexdigest()
+            actual_hex = hashlib.sha256(zf.read(norm_to_zip[norm_path])).hexdigest()
             if actual_hex.lower() != expected_hex.lower():
-                print(f"FAIL: SHA256 mismatch for {rel_path}", file=sys.stderr)
+                print(f"FAIL: SHA256 mismatch for {norm_path}", file=sys.stderr)
                 return 1
 
         # 3. Verify bundled Icons.zip CRC32
@@ -103,7 +121,7 @@ def main() -> int:
                     print(f"FAIL: CRC mismatch in bundled Icons.zip: {info.filename}", file=sys.stderr)
                     return 1
 
-    print(f"PASS: Portable 64-bit {args.platform} bundle '{bundle_path.name}' verified ({len(names)} entries, 64-bit binary & SHA256 OK).")
+    print(f"PASS: Portable 64-bit x86_64 {args.platform} bundle '{bundle_path.name}' verified ({len(names)} entries, arch & SHA256 OK).")
     return 0
 
 

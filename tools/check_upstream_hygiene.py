@@ -2,7 +2,7 @@
 """
 4-Zone Upstream Hygiene Gate for FreeFileSync Fork.
 Verifies:
-  1. FreeFileSync/Build/Resources/Icons.zip CRC32 integrity (200 entries)
+  1. FreeFileSync/Build/Resources/Icons.zip CRC32 integrity (exactly 200 entries)
   2. patches/upstream/*.patch validity
   3. Zone-1 boundary enforcement against upstream-mirror (if present in git)
 """
@@ -84,6 +84,8 @@ SOVEREIGN_PREFIXES = (
     "FreeFileSync/Build/Resources/Animal.dat",
 )
 
+EXPECTED_ICONS_COUNT = 200
+
 
 def check_icons_zip(repo_root: Path) -> bool:
     icons_zip = repo_root / "FreeFileSync" / "Build" / "Resources" / "Icons.zip"
@@ -96,8 +98,8 @@ def check_icons_zip(repo_root: Path) -> bool:
             print(f"FAIL: CRC error in Icons.zip on {bad}", file=sys.stderr)
             return False
         infos = zf.infolist()
-        if len(infos) < 190:
-            print(f"FAIL: Expected ~200 icons in Icons.zip, found {len(infos)}", file=sys.stderr)
+        if len(infos) != EXPECTED_ICONS_COUNT:
+            print(f"FAIL: Expected exactly {EXPECTED_ICONS_COUNT} icons in Icons.zip, found {len(infos)}", file=sys.stderr)
             return False
         for info in infos:
             if (zlib.crc32(zf.read(info.filename)) & 0xFFFFFFFF) != info.CRC:
