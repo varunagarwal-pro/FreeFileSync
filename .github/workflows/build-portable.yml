@@ -126,6 +126,8 @@ jobs:
   build-windows-x64:
     name: Windows x64 Portable (.zip)
     runs-on: windows-latest
+    env:
+      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
     defaults:
       run:
         shell: msys2 {0}
@@ -219,10 +221,31 @@ jobs:
         run: python tests/smoke_test.py --bundle "${{ env.ARTIFACT_NAME }}" --platform windows
 
       - name: Upload Windows x64 Portable Artifact
+        id: upload_win_pkg
         uses: actions/upload-artifact@v4
         with:
           name: FreeFileSync-Portable-windows-x64
           path: FreeFileSync-Portable-*-windows-x64.zip
+
+      - name: Optional SignPath Foundation Code Signing
+        if: ${{ env.SIGNPATH_API_TOKEN != '' }}
+        uses: signpath/github-action-submit-signing-request@v2
+        with:
+          api-token: '${{ secrets.SIGNPATH_API_TOKEN }}'
+          organization-id: '${{ secrets.SIGNPATH_ORGANIZATION_ID }}'
+          project-slug: '${{ secrets.SIGNPATH_PROJECT_SLUG }}'
+          signing-policy-slug: '${{ secrets.SIGNPATH_SIGNING_POLICY_SLUG }}'
+          github-artifact-id: '${{ steps.upload_win_pkg.outputs.artifact-id }}'
+          wait-for-completion: true
+          output-artifact-directory: 'signed-win'
+
+      - name: Upload Signed Windows x64 Artifact
+        if: ${{ env.SIGNPATH_API_TOKEN != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: FreeFileSync-Portable-windows-x64
+          path: signed-win/*.zip
+          overwrite: true
 
   publish-release:
     name: Publish GitHub Release
