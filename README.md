@@ -97,3 +97,11 @@ This repository is a **combined work governed by GNU GPLv3 and GNU AGPLv3 under 
 | **Zone 1 & Zone 2** | Upstream FreeFileSync source (`zen/`, `wx+/`, `FreeFileSync/Source/` core, `xBRZ/`, `zenXml/`, `libcurl/`, `patches/upstream/`) | Copyright © Zenju — **GNU General Public License v3.0 (GPLv3)** (see [`License.txt`](License.txt)). Upstream GPLv3 code cannot be unilaterally relicensed and remains under GPLv3. |
 | **Zone 3 & Zone 4** | Sovereign additions (`FreeFileSync/Source/ext/**`, `overlays/**`, `tools/**`, `tests/**`, `doc/**`, `.github/**`, `CMakeLists.txt`, `README.md`) | Copyright © Varun Agarwal (`varunagarwal-pro`) — **GNU Affero General Public License v3.0 (AGPLv3)** (see [`LICENSE-AGPLv3.txt`](LICENSE-AGPLv3.txt)). |
 | **Distributed Binaries** | Portable Linux x64 and Windows x64 `.zip` releases | Combined under **GPLv3 Section 13 / AGPLv3 Section 13**: all portable bundles include `License.txt`, `LICENSE-AGPLv3.txt`, `Changelog.txt`, and `README.md` in compliance with GPLv3 Section 6 and AGPLv3 Section 6. Complete corresponding source code is published in this repository. |
+
+---
+
+## Code Signing Policy
+
+Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+See [`CODE_SIGNING_POLICY.md`](CODE_SIGNING_POLICY.md) for the list of signed artifacts, team roles (`@varunagarwal-pro`), key protection, and privacy statement.
