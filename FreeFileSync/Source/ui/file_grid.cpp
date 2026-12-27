@@ -821,7 +821,9 @@ private:
 
         int groupParentWidth = groupParentFolder.empty() ? 0 : (gapSize_ + getTextExtentBuffered(dc, groupParentFolder).x);
 
-        int       groupNameWidth    = groupName.empty() ? 0 : (gapSize_ + iconSize + gapSize_ + getTextExtentBuffered(dc, groupName).x);
+        const std::wstring groupDisplayName = (!groupName.empty() && pdi.folderGroupObj && !pdi.folderGroupObj->isEmpty<side>()) ?
+                                              ((getDataView().isGroupCollapsed(pdi.folderGroupObj) ? L"\u25B8 " : L"\u25BE ") + groupName) : groupName;
+        int       groupNameWidth    = groupName.empty() ? 0 : (gapSize_ + iconSize + gapSize_ + getTextExtentBuffered(dc, groupDisplayName).x);
         const int groupNameMinWidth = groupName.empty() ? 0 : (gapSize_ + iconSize + gapSize_ + ellipsisWidth);
 
         const int groupSepWidth = (groupParentFolder.empty() && groupName.empty()) ? 0 : (2 * gapSize_ + dipToWxsize(1));
@@ -1354,7 +1356,7 @@ private:
                              groupParentWidth,
                              groupNameWidth] = getGroupRowLayout(dc, row, pdi, cellWidth);
 
-                if (!groupName.empty() && pdi.fsObj != pdi.folderGroupObj)
+                if (!groupName.empty() && pdi.folderGroupObj && !pdi.folderGroupObj->isEmpty<side>())
                 {
                     const int groupNameCellBeginX = groupParentWidth;
 

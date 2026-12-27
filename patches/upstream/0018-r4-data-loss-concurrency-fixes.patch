@@ -292,34 +292,40 @@ index 48d5f84..3d30a04 100644
      const VersioningStyle versioningStyle_;
      const time_t syncStartTime_;
 diff --git a/FreeFileSync/Source/ui/file_view.cpp b/FreeFileSync/Source/ui/file_view.cpp
-index 93e4abf..34cd56c 100644
+index 93e4abf..20de204 100644
 --- a/FreeFileSync/Source/ui/file_view.cpp
 +++ b/FreeFileSync/Source/ui/file_view.cpp
-@@ -467,23 +467,7 @@ std::vector<FileSystemObject*> FileView::getAllFileRef(const std::vector<size_t>
-     for (size_t pos : rows)
+@@ -468,17 +468,21 @@ std::vector<FileSystemObject*> FileView::getAllFileRef(const std::vector<size_t>
          if (pos < viewSize)
              if (const std::shared_ptr<FileSystemObject> fsObj = viewRef_[pos].objRef.lock())
--            {
+             {
 -                // For a collapsed folder header whose own FolderPair row was filtered out,
 -                // target the FolderPair itself so checking/unchecking applies to all nested
 -                // subfolders and files recursively.
--                if (hasCollapsedGroups())
--                {
++                // For a collapsed folder row (or its representative child row when the folder
++                // row itself is filtered out), target the outermost collapsed FolderPair so
++                // checking/unchecking applies recursively to all nested subfolders and files.
+                 if (hasCollapsedGroups())
+                 {
 -                    FolderPair* folderObj = dynamic_cast<FolderPair*>(fsObj.get());
 -                    if (!folderObj)
 -                        folderObj = dynamic_cast<FolderPair*>(&fsObj->parent());
 -                    if (folderObj && isGroupCollapsed(folderObj))
--                    {
++                    FolderPair* outermostCollapsed = nullptr;
++                    for (FileSystemObject* cur = fsObj.get(); cur;)
+                     {
 -                        output.push_back(folderObj);
--                        continue;
--                    }
--                }
-                 output.push_back(fsObj.get());
--            }
- 
-     return output;
- }
-@@ -520,6 +504,7 @@ void FileView::removeInvalidRows()
++                        if (auto* folderObj = dynamic_cast<FolderPair*>(cur); folderObj && isGroupCollapsed(folderObj))
++                            outermostCollapsed = folderObj;
++                        cur = dynamic_cast<FolderPair*>(&cur->parent());
++                    }
++                    if (outermostCollapsed)
++                    {
++                        output.push_back(outermostCollapsed);
+                         continue;
+                     }
+                 }
+@@ -520,6 +524,7 @@ void FileView::removeInvalidRows()
      std::erase_if(sortedRef_, [&](const std::weak_ptr<FileSystemObject>& objRef) { return objRef.expired(); });
  
      filteredRef_           .clear();
@@ -327,7 +333,7 @@ index 93e4abf..34cd56c 100644
      collapsedSummaries_    .clear();
      viewRef_               .clear();
      groupDetails_          .clear();
-@@ -938,6 +923,7 @@ struct LessSyncDirection
+@@ -938,6 +943,7 @@ struct LessSyncDirection
  void FileView::sortView(ColumnTypeRim type, ItemPathFormat pathFmt, bool onLeft, bool ascending)
  {
      filteredRef_           .clear();
@@ -335,7 +341,7 @@ index 93e4abf..34cd56c 100644
      collapsedSummaries_    .clear();
      viewRef_               .clear();
      groupDetails_          .clear();
-@@ -998,6 +984,7 @@ void FileView::sortView(ColumnTypeRim type, ItemPathFormat pathFmt, bool onLeft,
+@@ -998,6 +1004,7 @@ void FileView::sortView(ColumnTypeRim type, ItemPathFormat pathFmt, bool onLeft,
  void FileView::sortView(ColumnTypeCenter type, bool ascending)
  {
      filteredRef_           .clear();
