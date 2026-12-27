@@ -101,7 +101,6 @@ SOVEREIGN_PREFIXES = (
     "LICENSE-AGPLv3.txt",
     ".gitattributes",
     ".gitignore",
-    "CODE_SIGNING_POLICY.md",
     "kickoff.md",
     "varun.txt",
     "FreeFileSync/Build/Resources/Animal.dat",
