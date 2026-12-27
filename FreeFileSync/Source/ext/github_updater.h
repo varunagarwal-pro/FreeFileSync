@@ -365,7 +365,7 @@ inline std::string fetchLatestVersion(const Zstring& userAgent,
         std::string chunk(blockSize > 0 ? blockSize : 65536, '\0');
         for (;;)
         {
-            const size_t n = resp.tryRead(chunk.data(), chunk.size(), nullptr /*notifyUnbufferedIO*/);
+            const size_t n = resp.tryRead(chunk.data(), chunk.size());
             if (n == 0)
                 break;
             if (json.size() + n > kMaxResponseBytes)
