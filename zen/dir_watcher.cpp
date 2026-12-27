@@ -137,7 +137,7 @@ std::vector<DirWatcher::Change> DirWatcher::fetchChanges(const std::function<voi
             {
                 //Note: evt.len is NOT the size of the evt.name c-string, but the array size including all padding 0 characters!
                 const size_t nameLen = ::strnlen(evt.name, evt.len);
-                const Zstring itemPath = appendPath(it->second, std::string_view(evt.name, nameLen));
+                const Zstring itemPath = appendPath(it->second, Zstring(evt.name, nameLen));
 
                 if ((evt.mask & IN_CREATE) ||
                     (evt.mask & IN_MOVED_TO))

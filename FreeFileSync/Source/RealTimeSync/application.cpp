@@ -5,6 +5,7 @@
 // *****************************************************************************
 
 #include "application.h"
+#include <csignal>
 #include "../ext/ui_modernizer.h"
 #include "main_dlg.h"
 #include <zen/file_access.h>
@@ -28,6 +29,17 @@
 
 using namespace zen;
 using namespace rts;
+
+namespace
+{
+volatile std::sig_atomic_t g_rtsSigTermRequested = 0;
+
+void rtsSigTermHandler(int) noexcept
+{
+    // Async-signal-safe only: never allocate, do XML/file I/O, or touch wxWidgets from a signal handler.
+    g_rtsSigTermRequested = 1;
+}
+} // namespace
 
 using fff::FfsExitCode;
 
@@ -156,19 +168,6 @@ bool Application::OnInit()
 
     SetAppName(L"RealTimeSync"); //if not set, defaults to executable name
 
-
-#include <csignal>
-
-namespace
-{
-volatile std::sig_atomic_t g_rtsSigTermRequested = 0;
-
-void rtsSigTermHandler(int) noexcept
-{
-    // Async-signal-safe only: never allocate, do XML/file I/O, or touch wxWidgets from a signal handler.
-    g_rtsSigTermRequested = 1;
-}
-} // namespace
 
     auto onSystemShutdown = [](int /*unused*/ = 0)
     {

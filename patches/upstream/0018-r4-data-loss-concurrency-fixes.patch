@@ -1,13 +1,19 @@
 diff --git a/FreeFileSync/Source/RealTimeSync/application.cpp b/FreeFileSync/Source/RealTimeSync/application.cpp
-index 199c44d..28458b1 100644
+index 199c44d..6da5703 100644
 --- a/FreeFileSync/Source/RealTimeSync/application.cpp
 +++ b/FreeFileSync/Source/RealTimeSync/application.cpp
-@@ -157,16 +157,36 @@ bool Application::OnInit()
-     SetAppName(L"RealTimeSync"); //if not set, defaults to executable name
+@@ -5,6 +5,7 @@
+ // *****************************************************************************
  
- 
+ #include "application.h"
 +#include <csignal>
-+
+ #include "../ext/ui_modernizer.h"
+ #include "main_dlg.h"
+ #include <zen/file_access.h>
+@@ -29,6 +30,17 @@
+ using namespace zen;
+ using namespace rts;
+ 
 +namespace
 +{
 +volatile std::sig_atomic_t g_rtsSigTermRequested = 0;
@@ -19,6 +25,11 @@ index 199c44d..28458b1 100644
 +}
 +} // namespace
 +
+ using fff::FfsExitCode;
+ 
+ 
+@@ -159,14 +171,21 @@ bool Application::OnInit()
+ 
      auto onSystemShutdown = [](int /*unused*/ = 0)
      {
 -        onSystemShutdownRunTasks(); //Linux/macOs: allocating memory during SIGTERM callback entails small deadlock risk

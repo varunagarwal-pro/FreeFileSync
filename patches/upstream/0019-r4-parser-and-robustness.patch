@@ -359,7 +359,7 @@ index 4afc938..dac41ba 100644
          if (zipStream.GetLastError() != wxSTREAM_EOF || !zipLog.GetMessages().empty())
              throw FileError(replaceCpy(_("Cannot read file %x."), L"%x", fmtPath(zipPath)), utfTo<std::wstring>(zipLog.GetMessages()));
 diff --git a/zen/dir_watcher.cpp b/zen/dir_watcher.cpp
-index e5a6c7a..784528b 100644
+index e5a6c7a..5c1f046 100644
 --- a/zen/dir_watcher.cpp
 +++ b/zen/dir_watcher.cpp
 @@ -9,6 +9,7 @@
@@ -391,7 +391,7 @@ index e5a6c7a..784528b 100644
 -                //It may be even 0 in which case evt.name must not be used!
 -                const Zstring itemPath = appendPath(it->second, evt.name);
 +                const size_t nameLen = ::strnlen(evt.name, evt.len);
-+                const Zstring itemPath = appendPath(it->second, std::string_view(evt.name, nameLen));
++                const Zstring itemPath = appendPath(it->second, Zstring(evt.name, nameLen));
  
                  if ((evt.mask & IN_CREATE) ||
                      (evt.mask & IN_MOVED_TO))
