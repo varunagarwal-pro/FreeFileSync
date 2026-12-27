@@ -418,7 +418,7 @@ index 4e3cbdd..1a08518 100644
  
      /*
 diff --git a/zen/http.cpp b/zen/http.cpp
-index 32fe49a..e25b369 100644
+index 32fe49a..839b048 100644
 --- a/zen/http.cpp
 +++ b/zen/http.cpp
 @@ -246,10 +246,12 @@ std::unique_ptr<HttpInputStream::Impl> sendHttpRequestImpl(const Zstring& url,
@@ -426,7 +426,7 @@ index 32fe49a..e25b369 100644
  {
      Zstring urlRed = url;
 +    const std::string* activePostBuf = postBuf;
-+    const std::string* activeContentType = contentType;
++    std::string activeContentType = contentType;
      //"A user agent should not automatically redirect a request more than five times, since such redirections usually indicate an infinite loop."
      for (int redirects = 0; redirects < 6; ++redirects)
      {
@@ -446,7 +446,7 @@ index 32fe49a..e25b369 100644
 +            if (httpStatus == 303)
 +            {
 +                activePostBuf = nullptr;
-+                activeContentType = nullptr;
++                activeContentType.clear();
 +            }
 +            urlRed = nextUrl;
          }

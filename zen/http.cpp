@@ -247,7 +247,7 @@ std::unique_ptr<HttpInputStream::Impl> sendHttpRequestImpl(const Zstring& url,
 {
     Zstring urlRed = url;
     const std::string* activePostBuf = postBuf;
-    const std::string* activeContentType = contentType;
+    std::string activeContentType = contentType;
     //"A user agent should not automatically redirect a request more than five times, since such redirections usually indicate an infinite loop."
     for (int redirects = 0; redirects < 6; ++redirects)
     {
@@ -268,7 +268,7 @@ std::unique_ptr<HttpInputStream::Impl> sendHttpRequestImpl(const Zstring& url,
             if (httpStatus == 303)
             {
                 activePostBuf = nullptr;
-                activeContentType = nullptr;
+                activeContentType.clear();
             }
             urlRed = nextUrl;
         }
