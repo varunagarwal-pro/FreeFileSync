@@ -153,7 +153,7 @@ Zstring zen::getResolvedFilePath(const Zstring& pathPhrase)
     path = expandVolumeName(path);
 
     // Strip redundant trailing backslashes (except drive roots "C:\" and "\\?\C:\")
-    const size_t minRootLen = (path.size() >= 7 && path.rfind(Zstr("\\\\?\\"), 0) == 0 && path[5] == ':') ? 7 : 3;
+    const size_t minRootLen = (path.size() >= 7 && startsWith(path, Zstr("\\\\?\\")) && path[5] == ':') ? 7 : 3;
     while (path.size() > minRootLen && path[path.size() - 1] == '\\')
         path.pop_back();
 

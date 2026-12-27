@@ -30,13 +30,13 @@ Zstring getProcessParentFolderPath()
                 => we're already supporting calling FFS via symlink for launcher executable, which guarantees: */
             const std::optional<Zstring> p1 = getParentFolderPath(processPath);
             if (!p1)
-                throw FileError(_("Cannot determine process directory."), processPath);
+                throw FileError(_("Cannot determine process directory."), fmtPath(processPath));
             assert(getItemType(processPath) != ItemType::symlink); //throw FileError
             assert(getItemType(*p1) != ItemType::symlink); //throw FileError
 
             const std::optional<Zstring> p2 = getParentFolderPath(*p1);
             if (!p2)
-                throw FileError(_("Cannot determine installation directory."), *p1);
+                throw FileError(_("Cannot determine installation directory."), fmtPath(*p1));
             return *p2;
         }
         catch (const FileError& e)

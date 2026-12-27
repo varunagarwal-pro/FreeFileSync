@@ -209,7 +209,7 @@ index d8be022..aca2ba8 100644
                  const std::optional<double> bps = speedTest_.getBytesPerSec();
                  statReporter_.updateStatus(msgPrefix_ + formatPercent(std::min(static_cast<double>(bytesCopied_) / bytesExpected_, 1.0), //> 100% possible! see process_callback.h notes
 diff --git a/FreeFileSync/Source/ffs_paths.cpp b/FreeFileSync/Source/ffs_paths.cpp
-index 15d680e..829ac8b 100644
+index 15d680e..f1d2343 100644
 --- a/FreeFileSync/Source/ffs_paths.cpp
 +++ b/FreeFileSync/Source/ffs_paths.cpp
 @@ -28,10 +28,16 @@ Zstring getProcessParentFolderPath()
@@ -222,13 +222,13 @@ index 15d680e..829ac8b 100644
 -            return *getParentFolderPath(*getParentFolderPath(processPath)); //no parent folder!!? => let it crash!
 +            const std::optional<Zstring> p1 = getParentFolderPath(processPath);
 +            if (!p1)
-+                throw FileError(_("Cannot determine process directory."), processPath);
++                throw FileError(_("Cannot determine process directory."), fmtPath(processPath));
 +            assert(getItemType(processPath) != ItemType::symlink); //throw FileError
 +            assert(getItemType(*p1) != ItemType::symlink); //throw FileError
 +
 +            const std::optional<Zstring> p2 = getParentFolderPath(*p1);
 +            if (!p2)
-+                throw FileError(_("Cannot determine installation directory."), *p1);
++                throw FileError(_("Cannot determine installation directory."), fmtPath(*p1));
 +            return *p2;
          }
          catch (const FileError& e)
