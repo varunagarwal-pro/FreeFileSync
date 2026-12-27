@@ -1607,7 +1607,7 @@ private:
             if (item.type == AFS::ItemType::folder && endsWith(item.itemName, Zstr('/')))
                 item.itemName.pop_back();
             if (item.itemName.empty() || item.itemName == Zstr(".") || item.itemName == Zstr("..") ||
-                item.itemName.find_first_of(std::string_view("/\\\0", 3)) != std::string::npos)
+                std::string_view(item.itemName.data(), item.itemName.size()).find_first_of(std::string_view("/\\\0", 3)) != std::string_view::npos)
                 throw SysError(L"Rejected unsafe FTP entry name containing path separators or NUL.");
 
             item.modTime = modTime;

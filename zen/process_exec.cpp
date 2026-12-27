@@ -25,7 +25,7 @@ Zstring zen::escapeCommandArg(const Zstring& arg)
     for (const char c : arg)
     {
         if (c == '\'')
-            output.append("'\\''");
+            output += "'\\''";
         else
             output.push_back(c);
     }
