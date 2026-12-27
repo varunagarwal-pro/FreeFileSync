@@ -55,7 +55,7 @@ index a9fd985..55dbd2b 100644
                      posL.current += newTaskCount; //
                  posR.current += newTaskCount;     //consider aliasing!
 diff --git a/FreeFileSync/Source/base/synchronization.cpp b/FreeFileSync/Source/base/synchronization.cpp
-index f93efa3..aaab1b7 100644
+index f93efa3..33465c8 100644
 --- a/FreeFileSync/Source/base/synchronization.cpp
 +++ b/FreeFileSync/Source/base/synchronization.cpp
 @@ -1,4 +1,4 @@
@@ -64,17 +64,18 @@ index f93efa3..aaab1b7 100644
  // * This file is part of the FreeFileSync project. It is distributed under    *
  // * GNU General Public License: https://www.gnu.org/licenses/gpl-3.0          *
  // * Copyright (C) Zenju (zenju AT freefilesync DOT org) - All Rights Reserved *
-@@ -6,6 +6,9 @@
+@@ -6,6 +6,10 @@
  
  #include "synchronization.h"
  #include "../ext/parallel_sync.h"
 +#ifdef _WIN32
 +#include "../ext/win32/win32_hal.h"
++#include "../ext/win32/port/win32_common.h"
 +#endif
  #include <tuple>
  #include <zen/process_priority.h>
  #include "algorithm.h"
-@@ -649,7 +652,7 @@ void checkPathRaceCondition(const BaseFolderPair& baseFolderP, const BaseFolderP
+@@ -649,7 +653,7 @@ void checkPathRaceCondition(const BaseFolderPair& baseFolderP, const BaseFolderP
  void flushFileBuffers(const Zstring& nativeFilePath) //throw FileError
  {
  #ifdef _WIN32
@@ -83,7 +84,7 @@ index f93efa3..aaab1b7 100644
      HANDLE hFile = ::CreateFileW(wPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                   nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
      if (hFile == INVALID_HANDLE_VALUE)
-@@ -1344,7 +1347,18 @@ void FolderPairSyncer::runPass(PassNo pass, SyncCtx& syncCtx, BaseFolderPair& ba
+@@ -1344,7 +1348,18 @@ void FolderPairSyncer::runPass(PassNo pass, SyncCtx& syncCtx, BaseFolderPair& ba
  
      AsyncCallback acb;                                //
      FolderPairSyncer fps(syncCtx, singleThread, acb); //manage life time: enclose InterruptibleThread's!!!

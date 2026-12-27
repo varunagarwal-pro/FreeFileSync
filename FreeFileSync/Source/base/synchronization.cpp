@@ -8,6 +8,7 @@
 #include "../ext/parallel_sync.h"
 #ifdef _WIN32
 #include "../ext/win32/win32_hal.h"
+#include "../ext/win32/port/win32_common.h"
 #endif
 #include <tuple>
 #include <zen/process_priority.h>
