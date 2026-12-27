@@ -89,6 +89,18 @@ python3 tools/check_upstream_hygiene.py
 
 ---
 
+## Open-Source Concept & Algorithm Credits
+
+In keeping with open-source principles, this fork gratefully acknowledges the projects whose concepts and algorithms inspired specific enhancements:
+
+| Project | License | Concepts / Algorithms Adopted |
+| :--- | :--- | :--- |
+| **[FreeFileSync](https://freefilesync.org/)** (Zenju) | GPL-3.0 | Upstream synchronization engine, UI, and core baseline (`v14.14`). |
+| **[Arke](https://github.com/Koimsurai/Arke)** (fork: [`varunagarwal-pro/Arke`](https://github.com/varunagarwal-pro/Arke)) | AGPL-3.0 | Windows `CopyFile2` fast-copy pattern, `COPY_FILE_NO_BUFFERING` (≥ 256 MiB) with fallback retry, `COPY_FILE_REQUEST_COMPRESSED_TRAFFIC` (Win 11 22H2+ SMB, 47-entry already-compressed extension list), and per-volume `IOCTL_STORAGE_QUERY_PROPERTY` seek-penalty detection (`fast_copy.rs`). |
+| **[UltraCopier](https://github.com/alphaonex86/Ultracopier)** (fork: [`varunagarwal-pro/UltraCopier`](https://github.com/varunagarwal-pro/UltraCopier)) | GPL-3.0 | Linux `fallocate(FALLOC_FL_KEEP_SIZE)` preallocation strategy (avoiding `posix_fallocate()`'s silent zero-fill fallback) and `ext::ContiguousWatermark` for tracking contiguous-from-0 byte offsets across out-of-order async writes (adapted from `pipeline/ContiguousWatermark.h`). |
+
+---
+
 ## Licensing
 
 This repository is a **combined work governed by GNU GPLv3 and GNU AGPLv3 under GPLv3 Section 13 & AGPLv3 Section 13**:
