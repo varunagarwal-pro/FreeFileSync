@@ -1,4 +1,4 @@
-﻿// *****************************************************************************
+// *****************************************************************************
 // * This file is part of the FreeFileSync project. It is distributed under    *
 // * GNU General Public License: https://www.gnu.org/licenses/gpl-3.0          *
 // * Copyright (C) Zenju (zenju AT freefilesync DOT org) - All Rights Reserved *
@@ -6,6 +6,9 @@
 
 #include "synchronization.h"
 #include "../ext/parallel_sync.h"
+#ifdef _WIN32
+#include "../ext/win32/win32_hal.h"
+#endif
 #include <tuple>
 #include <zen/process_priority.h>
 #include "algorithm.h"
@@ -649,7 +652,7 @@ void checkPathRaceCondition(const BaseFolderPair& baseFolderP, const BaseFolderP
 void flushFileBuffers(const Zstring& nativeFilePath) //throw FileError
 {
 #ifdef _WIN32
-    const std::wstring wPath = utfTo<std::wstring>(nativeFilePath);
+    const std::wstring wPath = ffs_win32::toAlwaysExtendedWin32Path(nativeFilePath);
     HANDLE hFile = ::CreateFileW(wPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                  nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (hFile == INVALID_HANDLE_VALUE)
@@ -1344,7 +1347,18 @@ void FolderPairSyncer::runPass(PassNo pass, SyncCtx& syncCtx, BaseFolderPair& ba
 
     AsyncCallback acb;                                //
     FolderPairSyncer fps(syncCtx, singleThread, acb); //manage life time: enclose InterruptibleThread's!!!
-    const size_t syncThreads = ext::getEffectiveParallelOps(1, true);
+    const Zstring nativeL = getNativeItemPath(baseFolder.getAbstractPath<SelectSide::left>());
+    const Zstring nativeR = getNativeItemPath(baseFolder.getAbstractPath<SelectSide::right>());
+    const bool isLocalNative = !nativeL.empty() && !nativeR.empty();
+    ext::VolumeType volType = ext::VolumeType::Unknown;
+#ifdef _WIN32
+    if (isLocalNative)
+    {
+        volType = ext::mergeVolumeType(volType, ext::win32::getVolumeType(nativeL));
+        volType = ext::mergeVolumeType(volType, ext::win32::getVolumeType(nativeR));
+    }
+#endif
+    const size_t syncThreads = ext::getEffectiveParallelOps(1, isLocalNative, volType);
     Workload workload(syncThreads, acb);
     workload.addWorkItems(fps.getFolderLevelWorkItems(pass, baseFolder, workload)); //initial workload: set *before* threads get access!
 

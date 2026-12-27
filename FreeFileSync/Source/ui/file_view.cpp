@@ -467,23 +467,7 @@ std::vector<FileSystemObject*> FileView::getAllFileRef(const std::vector<size_t>
     for (size_t pos : rows)
         if (pos < viewSize)
             if (const std::shared_ptr<FileSystemObject> fsObj = viewRef_[pos].objRef.lock())
-            {
-                // For a collapsed folder header whose own FolderPair row was filtered out,
-                // target the FolderPair itself so checking/unchecking applies to all nested
-                // subfolders and files recursively.
-                if (hasCollapsedGroups())
-                {
-                    FolderPair* folderObj = dynamic_cast<FolderPair*>(fsObj.get());
-                    if (!folderObj)
-                        folderObj = dynamic_cast<FolderPair*>(&fsObj->parent());
-                    if (folderObj && isGroupCollapsed(folderObj))
-                    {
-                        output.push_back(folderObj);
-                        continue;
-                    }
-                }
                 output.push_back(fsObj.get());
-            }
 
     return output;
 }
@@ -520,6 +504,7 @@ void FileView::removeInvalidRows()
     std::erase_if(sortedRef_, [&](const std::weak_ptr<FileSystemObject>& objRef) { return objRef.expired(); });
 
     filteredRef_           .clear();
+    collapsedGroups_       .clear();
     collapsedSummaries_    .clear();
     viewRef_               .clear();
     groupDetails_          .clear();
@@ -938,6 +923,7 @@ struct LessSyncDirection
 void FileView::sortView(ColumnTypeRim type, ItemPathFormat pathFmt, bool onLeft, bool ascending)
 {
     filteredRef_           .clear();
+    collapsedGroups_       .clear();
     collapsedSummaries_    .clear();
     viewRef_               .clear();
     groupDetails_          .clear();
@@ -998,6 +984,7 @@ void FileView::sortView(ColumnTypeRim type, ItemPathFormat pathFmt, bool onLeft,
 void FileView::sortView(ColumnTypeCenter type, bool ascending)
 {
     filteredRef_           .clear();
+    collapsedGroups_       .clear();
     collapsedSummaries_    .clear();
     viewRef_               .clear();
     groupDetails_          .clear();

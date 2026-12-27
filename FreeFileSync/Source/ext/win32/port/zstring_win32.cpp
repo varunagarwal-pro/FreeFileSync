@@ -85,7 +85,10 @@ std::weak_ordering compareWide(const Zstring& lhs, const Zstring& rhs, DWORD fla
         return std::weak_ordering::less;
     if (cmp == CSTR_GREATER_THAN)
         return std::weak_ordering::greater;
-    return std::weak_ordering::equivalent;
+    if (cmp == CSTR_EQUAL)
+        return std::weak_ordering::equivalent;
+    // Fallback to deterministic ordinal comparison on CompareStringEx error to preserve strict weak ordering.
+    return wl <=> wr;
 }
 } // namespace
 

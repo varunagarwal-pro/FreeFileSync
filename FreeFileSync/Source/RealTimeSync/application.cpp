@@ -157,16 +157,36 @@ bool Application::OnInit()
     SetAppName(L"RealTimeSync"); //if not set, defaults to executable name
 
 
+#include <csignal>
+
+namespace
+{
+volatile std::sig_atomic_t g_rtsSigTermRequested = 0;
+
+void rtsSigTermHandler(int) noexcept
+{
+    // Async-signal-safe only: never allocate, do XML/file I/O, or touch wxWidgets from a signal handler.
+    g_rtsSigTermRequested = 1;
+}
+} // namespace
+
     auto onSystemShutdown = [](int /*unused*/ = 0)
     {
-        onSystemShutdownRunTasks(); //Linux/macOs: allocating memory during SIGTERM callback entails small deadlock risk
-
-        //it's futile to try and clean up while the process is in full swing (CRASH!) => just terminate!
+        onSystemShutdownRunTasks();
         terminateProcess(static_cast<int>(FfsExitCode::cancelled));
     };
     Bind(wxEVT_QUERY_END_SESSION, [onSystemShutdown](wxCloseEvent& event) { onSystemShutdown(); }); //can veto
     Bind(wxEVT_END_SESSION,       [onSystemShutdown](wxCloseEvent& event) { onSystemShutdown(); }); //can *not* veto
-    if (auto /*sighandler_t n.a. on macOS*/ oldHandler = ::signal(SIGTERM, onSystemShutdown);//"graceful" exit requested, unlike SIGKILL
+    Bind(wxEVT_IDLE, [onSystemShutdown](wxIdleEvent& event)
+    {
+        if (g_rtsSigTermRequested)
+        {
+            g_rtsSigTermRequested = 0;
+            onSystemShutdown();
+        }
+        event.Skip();
+    });
+    if (auto /*sighandler_t n.a. on macOS*/ oldHandler = ::signal(SIGTERM, rtsSigTermHandler); //"graceful" exit requested, unlike SIGKILL
         oldHandler == SIG_ERR)
         logExtraError(_("Error during process initialization.") + L"\n\n" + formatSystemError("signal(SIGTERM)", getLastError()));
     else assert(!oldHandler);

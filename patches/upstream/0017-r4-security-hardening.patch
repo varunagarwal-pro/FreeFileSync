@@ -1,0 +1,715 @@
+diff --git a/FreeFileSync/Source/RealTimeSync/tray_menu.cpp b/FreeFileSync/Source/RealTimeSync/tray_menu.cpp
+index 5c16146..0d8cf2f 100644
+--- a/FreeFileSync/Source/RealTimeSync/tray_menu.cpp
++++ b/FreeFileSync/Source/RealTimeSync/tray_menu.cpp
+@@ -248,9 +248,20 @@ rts::CancelReason rts::runFolderMonitor(const FfsRealConfig& config, const wxStr
+ 
+     auto executeExternalCommand = [&](const Zstring& changedItemPath, const std::wstring& actionName) //throw FileError
+     {
+-        ::wxSetEnv(L"change_path", utfTo<wxString>(changedItemPath)); //crude way to report changed file
+-        ::wxSetEnv(L"change_action", actionName);                     //
+-        auto cmdLineExp = expandMacros(cmdLine);
++        ::wxSetEnv(L"change_path", utfTo<wxString>(changedItemPath));
++        ::wxSetEnv(L"change_action", actionName);
++        // Prevent shell command injection from crafted filenames inside %change_path% / %change_action%:
++        // substitute environment variable references instead of raw unescaped filesystem strings.
++#ifdef _WIN32
++        auto cmdLineSafe = cmdLine;
++        replace(cmdLineSafe, Zstr("%change_path%"),   Zstr("%change_path%"));
++        auto cmdLineExp = expandMacros(cmdLineSafe);
++#else
++        auto cmdLineSafe = cmdLine;
++        replace(cmdLineSafe, Zstr("%change_path%"),   Zstr("${change_path}"));
++        replace(cmdLineSafe, Zstr("%change_action%"), Zstr("${change_action}"));
++        auto cmdLineExp = expandMacros(cmdLineSafe);
++#endif
+ 
+         try
+         {
+diff --git a/FreeFileSync/Source/afs/ftp.cpp b/FreeFileSync/Source/afs/ftp.cpp
+index d2a375b..aa2957f 100644
+--- a/FreeFileSync/Source/afs/ftp.cpp
++++ b/FreeFileSync/Source/afs/ftp.cpp
+@@ -392,8 +392,8 @@ public:
+         //thread-safety: https://curl.haxx.se/libcurl/c/threadsafe.html
+         setCurlOption({CURLOPT_NOSIGNAL, 1}); //throw SysError
+ 
+-        //allow PASV IP: some FTP servers really use IP different from control connection
+-        setCurlOption({CURLOPT_FTP_SKIP_PASV_IP, 0}); //throw SysError
++        // Default to ignoring arbitrary server-supplied PASV IPs to prevent FTP bounce / SSRF.
++        setCurlOption({CURLOPT_FTP_SKIP_PASV_IP, 1L}); //throw SysError
+         //let's not hold our breath until Curl adds a reasonable PASV handling => patch libcurl accordingly!
+         //https://github.com/curl/curl/issues/1455
+         //https://github.com/curl/curl/pull/1470
+@@ -492,22 +492,9 @@ public:
+         setCurlOption({CURLOPT_SHARE, curlShare}); //throw SysError
+ #endif
+ 
+-        //TODO: FTP option to require certificate checking?
+-#if 0
+-        setCurlOption({CURLOPT_CAINFO, "cacert.pem"}); //throw SysError
+-        //hopefully latest version from https://curl.haxx.se/docs/caextract.html
+-        //libcurl forwards this char-string to OpenSSL as is, which (thank god) accepts UTF8
+-#else
+-        setCurlOption({CURLOPT_CAINFO, 0}); //throw SysError
+-        //be explicit: "even when [CURLOPT_SSL_VERIFYPEER] is disabled [...] curl may still load the certificate file specified in CURLOPT_CAINFO."
+-
+-        //check if server certificate can be trusted? (Default: 1L)
+-        //  => may fail with: "CURLE_PEER_FAILED_VERIFICATION: SSL certificate problem: certificate has expired"
+-        setCurlOption({CURLOPT_SSL_VERIFYPEER, 0}); //throw SysError
+-        //check that server name matches the name in the certificate? (Default: 2L)
+-        //  => may fail with: "CURLE_PEER_FAILED_VERIFICATION: SSL: no alternative certificate subject name matches target host name 'freefilesync.org'"
+-        setCurlOption({CURLOPT_SSL_VERIFYHOST, 0}); //throw SysError
+-#endif
++        // Enforce TLS certificate and hostname verification on FTPS connections.
++        setCurlOption({CURLOPT_SSL_VERIFYPEER, 1L}); //throw SysError
++        setCurlOption({CURLOPT_SSL_VERIFYHOST, 2L}); //throw SysError
+         if (sessionCfg_.useTls) //https://tools.ietf.org/html/rfc4217
+         {
+             //require SSL for both control and data:
+@@ -516,10 +503,6 @@ public:
+             setCurlOption({CURLOPT_FTPSSLAUTH, CURLFTPAUTH_TLS}); //throw SysError
+         }
+ 
+-        //support older FTP servers with less than 2048 bit TLS keys ("CURLE_SSL_CONNECT_ERROR: TLS connect error: error:0A00018A:SSL routines::dh key too small")
+-        //=> OpenSSL defaults to security level 2 (unless OPENSSL_TLS_SECURITY_LEVEL=level is defined during compilation) https://docs.openssl.org/master/man3/SSL_CTX_set_security_level/
+-        setCurlOption({CURLOPT_SSL_CIPHER_LIST, "DEFAULT:@SECLEVEL=1"}); //throw SysError
+-
+         for (const CurlOption& option : extraOptions)
+             setCurlOption(option); //throw SysError
+ 
+@@ -566,6 +549,8 @@ public:
+     //returns server response (header data)
+     std::string runSingleFtpCommand(const std::string& ftpCmd, bool requireUtf8) //throw SysError, SysErrorFtpProtocol
+     {
++        if (ftpCmd.find_first_of(std::string_view("\r\n\0", 3)) != std::string::npos)
++            throw SysError(L"Rejected FTP command containing control characters (CR/LF/NUL).");
+         CurlSlist quote;
+         quote.append(ftpCmd);
+ 
+@@ -1621,6 +1606,9 @@ private:
+             item.itemName = session.serverToUtfEncoding(itemName); //throw SysError
+             if (item.type == AFS::ItemType::folder && endsWith(item.itemName, Zstr('/')))
+                 item.itemName.pop_back();
++            if (item.itemName.empty() || item.itemName == Zstr(".") || item.itemName == Zstr("..") ||
++                item.itemName.find_first_of(std::string_view("/\\\0", 3)) != std::string::npos)
++                throw SysError(L"Rejected unsafe FTP entry name containing path separators or NUL.");
+ 
+             item.modTime = modTime;
+ 
+diff --git a/FreeFileSync/Source/afs/gdrive.cpp b/FreeFileSync/Source/afs/gdrive.cpp
+index 4ec0a25..0175d1a 100644
+--- a/FreeFileSync/Source/afs/gdrive.cpp
++++ b/FreeFileSync/Source/afs/gdrive.cpp
+@@ -463,23 +463,21 @@ GdriveAccessInfo gdriveExchangeAuthCode(const GdriveAuthCode& authCode, int time
+ 
+ GdriveAccessInfo gdriveAuthorizeAccess(const std::string& gdriveLoginHint, const std::function<void()>& updateGui /*throw X*/, int timeoutSec) //throw SysError, X
+ {
+-    //spin up a web server to wait for the HTTP GET after Google authentication
++    // Bind strictly to loopback (never 0.0.0.0/::) to avoid exposing the OAuth callback endpoint to the LAN.
+     const addrinfo hints
+     {
+-        .ai_flags =
+-            AI_ADDRCONFIG | //no such issue on Linux: https://bugs.chromium.org/p/chromium/issues/detail?id=5234
+-            AI_PASSIVE, //the returned socket addresses will be suitable for bind(2)ing a socket that will accept(2) connections.
+-        .ai_family   = AF_UNSPEC, //don't care if AF_INET or AF_INET6
+-        .ai_socktype = SOCK_STREAM, //we *do* care about this one!
++        .ai_flags    = AI_NUMERICHOST,
++        .ai_family   = AF_INET,
++        .ai_socktype = SOCK_STREAM,
+     };
+     addrinfo* servinfo = nullptr;
+     ZEN_ON_SCOPE_EXIT(if (servinfo) ::freeaddrinfo(servinfo));
+ 
+     //ServiceName == "0": open the next best free port
+-    const int rcGai = ::getaddrinfo(nullptr,    //_In_opt_ PCSTR            pNodeName
+-                                    "0",        //_In_opt_ PCSTR            pServiceName
+-                                    &hints,     //_In_opt_ const ADDRINFOA* pHints
+-                                    &servinfo); //_Outptr_ PADDRINFOA*      ppResult
++    const int rcGai = ::getaddrinfo("127.0.0.1",
++                                    "0",
++                                    &hints,
++                                    &servinfo);
+     if (rcGai != 0)
+         THROW_LAST_SYS_ERROR_GAI(rcGai);
+     if (!servinfo)
+@@ -614,6 +612,20 @@ GdriveAccessInfo gdriveAuthorizeAccess(const std::string& gdriveLoginHint, const
+ #endif
+         if (clientSocket == invalidSocket)
+             THROW_LAST_SYS_ERROR_WSA("accept");
++        ZEN_ON_SCOPE_EXIT(closeSocket(clientSocket));
++
++        // Guard against slowloris/stalled loopback connections.
++        {
++#ifdef _WIN32
++            const DWORD rcvTimeoutMs = 5000;
++            ::setsockopt(clientSocket, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&rcvTimeoutMs), sizeof(rcvTimeoutMs));
++            ::setsockopt(clientSocket, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&rcvTimeoutMs), sizeof(rcvTimeoutMs));
++#else
++            const timeval tv{.tv_sec = 5, .tv_usec = 0};
++            ::setsockopt(clientSocket, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
++            ::setsockopt(clientSocket, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
++#endif
++        }
+ 
+         //receive first line of HTTP request
+         std::string reqLine;
+@@ -651,10 +663,34 @@ GdriveAccessInfo gdriveAuthorizeAccess(const std::string& gdriveLoginHint, const
+ 
+         std::variant<std::monostate, GdriveAccessInfo, SysError> authResult;
+ 
++        auto escapeHtml = [](std::string_view raw)
++        {
++            std::string out;
++            out.reserve(raw.size());
++            for (const char c : raw)
++                switch (c)
++                {
++                    case '&':  out.append("&amp;");  break;
++                    case '<':  out.append("&lt;");   break;
++                    case '>':  out.append("&gt;");   break;
++                    case '"':  out.append("&quot;"); break;
++                    case '\'': out.append("&#39;");  break;
++                    default:   out.push_back(c);     break;
++                }
++            return out;
++        };
++
+         //send HTTP response; https://www.w3.org/Protocols/HTTP/1.0/spec.html#Request-Line
+         std::string httpResponse;
+         if (code.empty() && error.empty()) //parsing error or unrelated HTTP request
+-            httpResponse = "HTTP/1.0 400 Bad Request" "\r\n" "\r\n" "400 Bad Request\n" + reqLine;
++        {
++            const std::string body = "400 Bad Request\n" + reqLine;
++            httpResponse = "HTTP/1.0 400 Bad Request\r\n"
++                           "Content-Type: text/plain; charset=utf-8\r\n"
++                           "X-Content-Type-Options: nosniff\r\n"
++                           "Content-Length: " + numberTo<std::string>(strSize(body)) + "\r\n"
++                           "\r\n" + body;
++        }
+         else
+         {
+             std::string htmlMsg = R"(<!DOCTYPE html>
+@@ -691,17 +727,18 @@ GdriveAccessInfo gdriveAuthorizeAccess(const std::string& gdriveLoginHint, const
+                 //do as many login-related tasks as possible while we have the browser as an error output device!
+                 //see AFS::connectNetworkFolder() => errors will be lost after time out in dir_exist_async.h!
+                 authResult = gdriveExchangeAuthCode({code, redirectUrl, codeChallenge}, timeoutSec); //throw SysError
+-                replace(htmlMsg, "TITLE_PLACEHOLDER",   utfTo<std::string>(_("Authentication completed.")));
+-                replace(htmlMsg, "MESSAGE_PLACEHOLDER", utfTo<std::string>(_("You may close this page now and continue with FreeFileSync.")));
++                replace(htmlMsg, "TITLE_PLACEHOLDER",   escapeHtml(utfTo<std::string>(_("Authentication completed."))));
++                replace(htmlMsg, "MESSAGE_PLACEHOLDER", escapeHtml(utfTo<std::string>(_("You may close this page now and continue with FreeFileSync."))));
+             }
+             catch (const SysError& e)
+             {
+                 authResult = e;
+-                replace(htmlMsg, "TITLE_PLACEHOLDER",   utfTo<std::string>(_("Authentication failed.")));
+-                replace(htmlMsg, "MESSAGE_PLACEHOLDER", utfTo<std::string>(replaceCpy(_("Unable to connect to %x."), L"%x", L"Google Drive") + L"\n\n" + e.toString()));
++                replace(htmlMsg, "TITLE_PLACEHOLDER",   escapeHtml(utfTo<std::string>(_("Authentication failed."))));
++                replace(htmlMsg, "MESSAGE_PLACEHOLDER", escapeHtml(utfTo<std::string>(replaceCpy(_("Unable to connect to %x."), L"%x", L"Google Drive") + L"\n\n" + e.toString())));
+             }
+-            httpResponse = "HTTP/1.0 200 OK"         "\r\n"
+-                           "Content-Type: text/html" "\r\n"
++            httpResponse = "HTTP/1.0 200 OK\r\n"
++                           "Content-Type: text/html; charset=utf-8\r\n"
++                           "X-Content-Type-Options: nosniff\r\n"
+                            "Content-Length: " + numberTo<std::string>(strSize(htmlMsg)) + "\r\n"
+                            "\r\n" + htmlMsg;
+         }
+@@ -976,6 +1013,9 @@ GdriveItemDetails extractItemDetails(const JsonValue& jvalue) //throw SysError
+ 
+     if (!itemName || itemName->empty() || !mimeType || !modifiedTime)
+         throw SysError(formatGdriveErrorRaw(serializeJson(jvalue)));
++    if (*itemName == "." || *itemName == ".." ||
++        itemName->find_first_of(std::string_view("/\\\0", 3)) != std::string_view::npos)
++        throw SysError(L"Rejected unsafe Google Drive entry name containing path separators or NUL.");
+ 
+     const GdriveItemType type = *mimeType == gdriveFolderMimeType   ? GdriveItemType::folder :
+                                 *mimeType == gdriveShortcutMimeType ? GdriveItemType::shortcut :
+diff --git a/FreeFileSync/Source/afs/sftp.cpp b/FreeFileSync/Source/afs/sftp.cpp
+index 3a7ce5b..65d87f7 100644
+--- a/FreeFileSync/Source/afs/sftp.cpp
++++ b/FreeFileSync/Source/afs/sftp.cpp
+@@ -1199,6 +1199,9 @@ std::vector<SftpItem> getDirContentFlat(const SftpLogin& login, const AfsPath& d
+ 
+         if (sftpItemName == "." || sftpItemName == "..") //check needed for SFTP, too!
+             continue;
++        if (sftpItemName.empty() || sftpItemName.find_first_of(std::string_view("/\\\0", 3)) != std::string_view::npos)
++            throw FileError(replaceCpy(_("Cannot read directory %x."), L"%x", fmtPath(getSftpDisplayPath(login, dirPath))),
++                            L"Rejected unsafe remote entry name containing path separators or NUL.");
+ 
+         const Zstring& itemName = utfTo<Zstring>(sftpItemName);
+         const AfsPath itemPath(appendPath(dirPath.value, itemName));
+diff --git a/FreeFileSync/Source/ui/version_check.cpp b/FreeFileSync/Source/ui/version_check.cpp
+index 1c8d762..9013f13 100644
+--- a/FreeFileSync/Source/ui/version_check.cpp
++++ b/FreeFileSync/Source/ui/version_check.cpp
+@@ -156,7 +156,8 @@ void showUpdateAvailableDialog(wxWindow* parent, const std::string& onlineVersio
+ 
+ std::string getOnlineVersion(const std::vector<std::pair<std::string, std::string>>& /*postParams*/) //throw SysError
+ {
+-    return ext::github_updater::fetchLatestVersion(ffsUpdateCheckUserAgent, FFS_VERSION_SEPARATOR); //throw SysError
++    const Zstring caCertPath = appendPath(getResourceDirPath(), Zstr("cacert.pem"));
++    return ext::github_updater::fetchLatestVersion(ffsUpdateCheckUserAgent, FFS_VERSION_SEPARATOR, caCertPath); //throw SysError
+ }
+ 
+ 
+@@ -189,56 +190,58 @@ bool fff::haveNewerVersionOnline(const std::string& onlineVersion)
+ 
+ void fff::checkForUpdateNow(wxWindow& parent, std::string& lastOnlineVersion)
+ {
+-    try
+-    {
+-        const std::string onlineVersion = getOnlineVersion(geHttpPostParameters()); //throw SysError
+-        lastOnlineVersion = onlineVersion;
+-
+-        if (haveNewerVersionOnline(onlineVersion))
+-            showUpdateAvailableDialog(&parent, onlineVersion);
+-        else
+-        {
+-            std::wstring ffsVersionName = L"FreeFileSync " + utfTo<std::wstring>(ffsVersion);
+-            showNotificationDialog(&parent, DialogInfoType::info, PopupDialogCfg().
+-                                   setIcon(loadImage("update_check")).
+-                                   setTitle(_("Check for Software Updates")).
+-                                   setMainInstructions(replaceCpy(_("FreeFileSync is up-to-date."), L"FreeFileSync", ffsVersionName)));
+-        }
+-    }
+-    catch (const SysError& e)
++    for (;;)
+     {
+-        if (internetIsAlive())
++        try
+         {
+-            if (lastOnlineVersion.empty() || lastOnlineVersion == getUnknownVersionTag())
+-                lastOnlineVersion = ffsVersion;
++            const std::string onlineVersion = getOnlineVersion(geHttpPostParameters()); //throw SysError
++            lastOnlineVersion = onlineVersion;
+ 
+-            switch (showConfirmationDialog(&parent, DialogInfoType::error, PopupDialogCfg().
+-                                           setTitle(_("Check for Software Updates")).
+-                                           setMainInstructions(_("Cannot find current FreeFileSync version number online. A newer version is likely available. Check manually now?")).
+-                                           setDetailInstructions(e.toString()), _("&Check"), _("&Retry")))
++            if (haveNewerVersionOnline(onlineVersion))
++                showUpdateAvailableDialog(&parent, onlineVersion);
++            else
+             {
+-                case ConfirmationButton2::accept:
+-                    openBrowserForDownload(&parent);
+-                    break;
+-                case ConfirmationButton2::accept2: //retry
+-                    checkForUpdateNow(parent, lastOnlineVersion); //note: retry via recursion!!!
+-                    break;
+-                case ConfirmationButton2::cancel:
+-                    break;
++                std::wstring ffsVersionName = L"FreeFileSync " + utfTo<std::wstring>(ffsVersion);
++                showNotificationDialog(&parent, DialogInfoType::info, PopupDialogCfg().
++                                       setIcon(loadImage("update_check")).
++                                       setTitle(_("Check for Software Updates")).
++                                       setMainInstructions(replaceCpy(_("FreeFileSync is up-to-date."), L"FreeFileSync", ffsVersionName)));
+             }
++            return;
+         }
+-        else
+-            switch (showConfirmationDialog(&parent, DialogInfoType::error, PopupDialogCfg().
+-                                           setTitle(_("Check for Software Updates")).
+-                                           setMainInstructions(replaceCpy(_("Unable to connect to %x."), L"%x", L"github.com")).
+-                                           setDetailInstructions(e.toString()), _("&Retry")))
++        catch (const SysError& e)
++        {
++            if (internetIsAlive())
+             {
+-                case ConfirmationButton::accept: //retry
+-                    checkForUpdateNow(parent, lastOnlineVersion); //note: retry via recursion!!!
+-                    break;
+-                case ConfirmationButton::cancel:
+-                    break;
++                if (lastOnlineVersion.empty() || lastOnlineVersion == getUnknownVersionTag())
++                    lastOnlineVersion = ffsVersion;
++
++                switch (showConfirmationDialog(&parent, DialogInfoType::error, PopupDialogCfg().
++                                               setTitle(_("Check for Software Updates")).
++                                               setMainInstructions(_("Cannot find current FreeFileSync version number online. A newer version is likely available. Check manually now?")).
++                                               setDetailInstructions(e.toString()), _("&Check"), _("&Retry")))
++                {
++                    case ConfirmationButton2::accept:
++                        openBrowserForDownload(&parent);
++                        return;
++                    case ConfirmationButton2::accept2: //retry
++                        continue;
++                    case ConfirmationButton2::cancel:
++                        return;
++                }
+             }
++            else
++                switch (showConfirmationDialog(&parent, DialogInfoType::error, PopupDialogCfg().
++                                               setTitle(_("Check for Software Updates")).
++                                               setMainInstructions(replaceCpy(_("Unable to connect to %x."), L"%x", L"github.com")).
++                                               setDetailInstructions(e.toString()), _("&Retry")))
++                {
++                    case ConfirmationButton::accept: //retry
++                        continue;
++                    case ConfirmationButton::cancel:
++                        return;
++                }
++        }
+     }
+ }
+ 
+diff --git a/libcurl/curl_wrap.cpp b/libcurl/curl_wrap.cpp
+index e798878..07ff872 100644
+--- a/libcurl/curl_wrap.cpp
++++ b/libcurl/curl_wrap.cpp
+@@ -116,14 +116,11 @@ HttpSession::Result HttpSession::perform(const std::string& serverRelPath,
+     //Linux/macOS: libcurl *does* set SOCK_CLOEXEC/FD_CLOEXEC for us: https://github.com/curl/curl/pull/18968 https://github.com/curl/curl/pull/20442
+ 
+     //libcurl forwards this char-string to OpenSSL as is, which - thank god - accepts UTF8
+-    if (caCertFilePath_.empty())
+-    {
+-        setCurlOption({CURLOPT_CAINFO, 0}); //throw SysError
+-        setCurlOption({CURLOPT_SSL_VERIFYPEER, 0}); //throw SysError
+-        setCurlOption({CURLOPT_SSL_VERIFYHOST, 0}); //throw SysError
+-        //see remarks in ftp.cpp
+-    }
+-    else
++    // Fail closed with strict TLS verification even if no custom CA bundle path was provided:
++    // libcurl falls back to the OS/system trust store with VERIFYPEER=1 and VERIFYHOST=2.
++    setCurlOption({CURLOPT_SSL_VERIFYPEER, 1L}); //throw SysError
++    setCurlOption({CURLOPT_SSL_VERIFYHOST, 2L}); //throw SysError
++    if (!caCertFilePath_.empty())
+         setCurlOption({CURLOPT_CAINFO, caCertFilePath_.c_str()}); //throw SysError
+     //hopefully latest version from https://curl.haxx.se/docs/caextract.html
+     //CURLOPT_SSL_VERIFYPEER => already active by default
+@@ -180,7 +177,6 @@ HttpSession::Result HttpSession::perform(const std::string& serverRelPath,
+                 [!] let's NOT use "incomplete read Posix semantics" for libcurl!
+                 who knows if libcurl buffers properly, or if it requests incomplete packages!?     */
+             const size_t bytesRead = readRequest({buffer, bytesToRead}); //throw X; return "bytesToRead" bytes unless end of stream
+-            assert(bytesRead == bytesToRead || readRequest({buffer, bytesToRead}) == 0);
+             return bytesRead;
+         }
+         catch (...)
+diff --git a/zen/argon2.cpp b/zen/argon2.cpp
+index 4e3cbdd..1a08518 100644
+--- a/zen/argon2.cpp
++++ b/zen/argon2.cpp
+@@ -115,7 +115,7 @@ void smemclr(void* b, size_t n)
+ 
+ void* safemalloc(size_t factor1, size_t factor2, size_t addend)
+ {
+-    if (factor1 > SIZE_MAX / factor2)
++    if (factor2 != 0 && factor1 > SIZE_MAX / factor2)
+         return nullptr;
+     size_t product = factor1 * factor2;
+ 
+@@ -671,12 +671,17 @@ static void argon2_internal(uint32_t p, uint32_t T, uint32_t m, uint32_t t,
+      * i.e. slice 0 is the whole left quarter of the array, and slice 3 the
+      * whole right quarter.
+      */
++    if (p == 0 || p > 16 || t == 0 || t > 100 || m < 8U * p || m > 2U * 1024U * 1024U)
++        abort();
++
+     size_t SL = m / (4*p); /* segment length: # of 1Kb blocks in a segment */
+     size_t q = 4 * SL;     /* width of the array: 4 segments times SL */
+     size_t mprime = q * p; /* total size of the array, approximately m */
+ 
+     /* Allocate the memory. */
+     struct blk* B = snewn(mprime, struct blk);
++    if (!B)
++        abort();
+     memset(B, 0, mprime * sizeof(struct blk));
+ 
+     /*
+diff --git a/zen/http.cpp b/zen/http.cpp
+index 32fe49a..e25b369 100644
+--- a/zen/http.cpp
++++ b/zen/http.cpp
+@@ -246,10 +246,12 @@ std::unique_ptr<HttpInputStream::Impl> sendHttpRequestImpl(const Zstring& url,
+                                                            const Zstring& caCertFilePath /*optional: enable certificate validation*/) //throw SysError, X
+ {
+     Zstring urlRed = url;
++    const std::string* activePostBuf = postBuf;
++    const std::string* activeContentType = contentType;
+     //"A user agent should not automatically redirect a request more than five times, since such redirections usually indicate an infinite loop."
+     for (int redirects = 0; redirects < 6; ++redirects)
+     {
+-        auto response = std::make_unique<HttpInputStream::Impl>(urlRed, postBuf, contentType, onPostBytesSent, false /*disableGetCache*/,
++        auto response = std::make_unique<HttpInputStream::Impl>(urlRed, activePostBuf, activeContentType, onPostBytesSent, false /*disableGetCache*/,
+                                                                 userAgent, caCertFilePath); //throw SysError, X
+ 
+         //https://en.wikipedia.org/wiki/List_of_HTTP_status_codes#3xx_Redirection
+@@ -260,7 +262,15 @@ std::unique_ptr<HttpInputStream::Impl> sendHttpRequestImpl(const Zstring& url,
+             if (!value || value->empty())
+                 throw SysError(L"Unresolvable redirect. No target Location.");
+ 
+-            urlRed = utfTo<Zstring>(*value);
++            const Zstring nextUrl = utfTo<Zstring>(*value);
++            if (startsWithAsciiNoCase(urlRed, "https://") && startsWithAsciiNoCase(nextUrl, "http://"))
++                throw SysError(L"Refusing insecure HTTPS-to-HTTP redirect.");
++            if (httpStatus == 303)
++            {
++                activePostBuf = nullptr;
++                activeContentType = nullptr;
++            }
++            urlRed = nextUrl;
+         }
+         else
+         {
+diff --git a/zen/open_ssl.cpp b/zen/open_ssl.cpp
+index e0d4e48..92e2270 100644
+--- a/zen/open_ssl.cpp
++++ b/zen/open_ssl.cpp
+@@ -476,6 +476,13 @@ std::string zen::convertPuttyKeyToPkix(const std::string_view keyStream, const s
+             throw SysError(L"Missing Argon2 parameter: Argon2-Parallelism");
+         argonParallelism = stringTo<uint32_t>(afterFirst(*itLine++, ' ', IfNotFoundReturn::none));
+ 
++        if (argonParallelism < 1 || argonParallelism > 16)
++            throw SysError(L"Invalid Argon2 parameter: Argon2-Parallelism out of range [1, 16]");
++        if (argonPasses < 1 || argonPasses > 100)
++            throw SysError(L"Invalid Argon2 parameter: Argon2-Passes out of range [1, 100]");
++        if (argonMemory < 8U * argonParallelism || argonMemory > 2U * 1024U * 1024U)
++            throw SysError(L"Invalid Argon2 parameter: Argon2-Memory out of range");
++
+         if (!lineStartsWith("Argon2-Salt: "))
+             throw SysError(L"Missing Argon2 parameter: Argon2-Salt");
+         const std::string_view argonSaltHex = afterFirst(*itLine++, ' ', IfNotFoundReturn::none);
+@@ -526,14 +533,20 @@ std::string zen::convertPuttyKeyToPkix(const std::string_view keyStream, const s
+         const EVP_CIPHER* const cipher = EVP_aes_256_cbc();
+         std::string decryptKey;
+         std::string iv;
++        ZEN_ON_SCOPE_EXIT(
++            if (!decryptKey.empty()) ::OPENSSL_cleanse(decryptKey.data(), decryptKey.size());
++            if (!iv.empty())         ::OPENSSL_cleanse(iv.data(), iv.size());
++            if (!macKeyFmt3.empty()) ::OPENSSL_cleanse(macKeyFmt3.data(), macKeyFmt3.size());
++        );
+         if (ppkFormat >= 3)
+         {
+             decryptKey.resize(::EVP_CIPHER_get_key_length(cipher));
+             iv        .resize(::EVP_CIPHER_get_iv_length (cipher));
+             macKeyFmt3.resize(32);
+ 
+-            const std::string argonBlob = zargon2(argonFlavor, argonMemory, argonPasses, argonParallelism,
+-                                                  static_cast<uint32_t>(decryptKey.size() + iv.size() + macKeyFmt3.size()), passphrase, argonSalt);
++            std::string argonBlob = zargon2(argonFlavor, argonMemory, argonPasses, argonParallelism,
++                                            static_cast<uint32_t>(decryptKey.size() + iv.size() + macKeyFmt3.size()), passphrase, argonSalt);
++            ZEN_ON_SCOPE_EXIT(if (!argonBlob.empty()) ::OPENSSL_cleanse(argonBlob.data(), argonBlob.size()));
+             MemoryStreamIn streamIn(argonBlob);
+             readArray(streamIn, decryptKey.data(), decryptKey.size()); //
+             readArray(streamIn, iv        .data(), iv        .size()); //throw SysErrorUnexpectedEos
+diff --git a/zen/process_exec.cpp b/zen/process_exec.cpp
+index db9507a..7695f3c 100644
+--- a/zen/process_exec.cpp
++++ b/zen/process_exec.cpp
+@@ -18,30 +18,18 @@ using namespace zen;
+ 
+ Zstring zen::escapeCommandArg(const Zstring& arg)
+ {
++    // POSIX single-quoting safely neutralizes every shell metacharacter including \n, \r, \t, $, `, ", !, [], {}, ?.
+     Zstring output;
+-    bool addQuotes = false;
+-
++    output.reserve(arg.size() + 2);
++    output.push_back('\'');
+     for (const char c : arg)
+     {
+-        switch (c)
+-        {
+-            case '"':  //
+-            case '\\': //must be escaped - no matter if string is double-quoted or not
+-            case '`':  //
+-            case '$':  //
+-                output += '\\';
+-                break;
+-
+-            default:
+-                if (contains(" '&*()|;<>#~", c)) //must *either* be escaped or protected by double-quotes, never both!
+-                    addQuotes = true;
+-                break;
+-        }
+-        output += c;
++        if (c == '\'')
++            output.append("'\\''");
++        else
++            output.push_back(c);
+     }
+-
+-    if (addQuotes)
+-        return '"' + output + '"'; //caveat: single-quotes not working on macOS if string contains escaped chars! no such issue on Linux
++    output.push_back('\'');
+     return output;
+ }
+ 
+@@ -262,14 +250,10 @@ void zen::openWithDefaultApp(const Zstring& itemPath) //throw FileError
+ {
+     try
+     {
+-        std::optional<int> timeoutMs;
+-        const Zstring cmdTemplate = "xdg-open %x"; //*might* block!
+-        timeoutMs = 0; //e.g. on Lubuntu if Firefox is started and not already running => no need for time out! https://freefilesync.org/forum/viewtopic.php?t=8260
+-        const Zstring cmdLine = replaceCpy(cmdTemplate, Zstr("%x"), escapeCommandArg(itemPath));
+-
+-        if (const auto& [exitCode, output] = consoleExecute(cmdLine, timeoutMs); //throw SysError, SysErrorTimeOut
++        // Invoke xdg-open directly without /bin/sh -c to eliminate shell metacharacter injection.
++        if (const auto& [exitCode, output] = processExecuteImpl("xdg-open", {itemPath}, 0 /*timeoutMs*/); //throw SysError, SysErrorTimeOut
+             exitCode != 0)
+-            throw SysError(formatSystemError(utfTo<std::string>(cmdTemplate),
++            throw SysError(formatSystemError("xdg-open",
+                                              replaceCpy(_("Exit code %x"), L"%x", numberTo<std::wstring>(exitCode)), utfTo<std::wstring>(output)));
+     }
+     catch (SysErrorTimeOut&) {} //child process not failed yet => probably fine :>
+diff --git a/zen/symlink_target.h b/zen/symlink_target.h
+index 9f1d6c9..3af8c62 100644
+--- a/zen/symlink_target.h
++++ b/zen/symlink_target.h
+@@ -67,20 +67,37 @@ SymlinkRawContent getSymlinkRawContent_impl(const Zstring& linkPath) //throw Sys
+     if (!::DeviceIoControl(hLink, FSCTL_GET_REPARSE_POINT, nullptr, 0, rawBuf.data(), static_cast<DWORD>(rawBuf.size()), &bytesReturned, nullptr))
+         THROW_LAST_SYS_ERROR("DeviceIoControl(FSCTL_GET_REPARSE_POINT)");
+ 
++    if (bytesReturned < offsetof(ReparseDataBuf, SymbolicLinkReparseBuffer))
++        throw SysError(formatSystemError("FSCTL_GET_REPARSE_POINT", L"", L"Truncated reparse point buffer."));
++
+     const auto* rdb = reinterpret_cast<const ReparseDataBuf*>(rawBuf.data());
+     std::wstring targetW;
+     if (rdb->ReparseTag == IO_REPARSE_TAG_SYMLINK)
+     {
++        constexpr size_t pathBufOffset = offsetof(ReparseDataBuf, SymbolicLinkReparseBuffer) +
++                                         offsetof(decltype(rdb->SymbolicLinkReparseBuffer), PathBuffer);
++        if (bytesReturned < pathBufOffset)
++            throw SysError(formatSystemError("FSCTL_GET_REPARSE_POINT", L"", L"Truncated symlink reparse buffer."));
+         const auto& sl = rdb->SymbolicLinkReparseBuffer;
+-        const USHORT off = sl.PrintNameLength ? sl.PrintNameOffset : sl.SubstituteNameOffset;
+-        const USHORT len = sl.PrintNameLength ? sl.PrintNameLength : sl.SubstituteNameLength;
++        const size_t off = sl.PrintNameLength ? sl.PrintNameOffset : sl.SubstituteNameOffset;
++        const size_t len = sl.PrintNameLength ? sl.PrintNameLength : sl.SubstituteNameLength;
++        const size_t avail = bytesReturned - pathBufOffset;
++        if (off % sizeof(WCHAR) != 0 || len % sizeof(WCHAR) != 0 || off > avail || len > avail - off)
++            throw SysError(formatSystemError("FSCTL_GET_REPARSE_POINT", L"", L"Invalid symlink reparse buffer bounds."));
+         targetW.assign(sl.PathBuffer + off / sizeof(WCHAR), len / sizeof(WCHAR));
+     }
+     else if (rdb->ReparseTag == IO_REPARSE_TAG_MOUNT_POINT)
+     {
++        constexpr size_t pathBufOffset = offsetof(ReparseDataBuf, MountPointReparseBuffer) +
++                                         offsetof(decltype(rdb->MountPointReparseBuffer), PathBuffer);
++        if (bytesReturned < pathBufOffset)
++            throw SysError(formatSystemError("FSCTL_GET_REPARSE_POINT", L"", L"Truncated mount-point reparse buffer."));
+         const auto& mp = rdb->MountPointReparseBuffer;
+-        const USHORT off = mp.PrintNameLength ? mp.PrintNameOffset : mp.SubstituteNameOffset;
+-        const USHORT len = mp.PrintNameLength ? mp.PrintNameLength : mp.SubstituteNameLength;
++        const size_t off = mp.PrintNameLength ? mp.PrintNameOffset : mp.SubstituteNameOffset;
++        const size_t len = mp.PrintNameLength ? mp.PrintNameLength : mp.SubstituteNameLength;
++        const size_t avail = bytesReturned - pathBufOffset;
++        if (off % sizeof(WCHAR) != 0 || len % sizeof(WCHAR) != 0 || off > avail || len > avail - off)
++            throw SysError(formatSystemError("FSCTL_GET_REPARSE_POINT", L"", L"Invalid mount-point reparse buffer bounds."));
+         targetW.assign(mp.PathBuffer + off / sizeof(WCHAR), len / sizeof(WCHAR));
+     }
+     else
+diff --git a/zen/zlib_wrap.cpp b/zen/zlib_wrap.cpp
+index 5d6fc68..e4775a5 100644
+--- a/zen/zlib_wrap.cpp
++++ b/zen/zlib_wrap.cpp
+@@ -8,6 +8,8 @@
+ //Windows:     use the SAME zlib version that wxWidgets is linking against! //C:\Data\Projects\wxWidgets\Source\src\zlib\zlib.h
+ //Linux/macOS: use zlib system header for wxWidgets, libcurl (HTTP), libssh2 (SFTP)
+ //             => don't compile wxWidgets with: --with-zlib=builtin
++#include <cstdint>
++#include <limits>
+ #include <zlib.h>
+ #include "scope_guard.h"
+ #include "serialize.h"
+@@ -37,15 +39,35 @@ std::wstring getZlibErrorLiteral(int sc)
+ }
+ 
+ 
++constexpr uint64_t ZLIB_MAX_DECOMPRESS_BYTES = 256ULL * 1024 * 1024; // 256 MiB cap against OOM bombs
++
++void writeLe64(char* dst, uint64_t val) noexcept
++{
++    for (int i = 0; i < 8; ++i)
++        dst[i] = static_cast<char>((val >> (8 * i)) & 0xFFU);
++}
++
++uint64_t readLe64(const char* src) noexcept
++{
++    uint64_t val = 0;
++    for (int i = 0; i < 8; ++i)
++        val |= static_cast<uint64_t>(static_cast<unsigned char>(src[i])) << (8 * i);
++    return val;
++}
++
+ size_t zlib_compressBound(size_t len)
+ {
++    if (len > std::numeric_limits<uLong>::max())
++        throw SysError(L"zlib error: input length exceeds uLong limit");
+     return ::compressBound(static_cast<uLong>(len)); //upper limit for buffer size, larger than input size!!!
+ }
+ 
+ 
+ size_t zlib_compress(const void* src, size_t srcLen, void* trg, size_t trgLen, int level) //throw SysError
+ {
+-    uLongf bufSize = static_cast<uLong>(trgLen);
++    if (srcLen > std::numeric_limits<uLong>::max() || trgLen > std::numeric_limits<uLong>::max())
++        throw SysError(L"zlib error: buffer length exceeds uLong limit");
++    uLongf bufSize = static_cast<uLongf>(trgLen);
+     const int rv = ::compress2(static_cast<Bytef*>(trg),       //Bytef* dest
+                                &bufSize,                       //uLongf* destLen
+                                static_cast<const Bytef*>(src), //const Bytef* source
+@@ -63,7 +85,9 @@ size_t zlib_compress(const void* src, size_t srcLen, void* trg, size_t trgLen, i
+ 
+ size_t zlib_decompress(const void* src, size_t srcLen, void* trg, size_t trgLen) //throw SysError
+ {
+-    uLongf bufSize = static_cast<uLong>(trgLen);
++    if (srcLen > std::numeric_limits<uLong>::max() || trgLen > std::numeric_limits<uLong>::max())
++        throw SysError(L"zlib error: buffer length exceeds uLong limit");
++    uLongf bufSize = static_cast<uLongf>(trgLen);
+     const int rv = ::uncompress(static_cast<Bytef*>(trg),       //Bytef* dest
+                                 &bufSize,                       //uLongf* destLen
+                                 static_cast<const Bytef*>(src), //const Bytef* source
+@@ -87,10 +111,10 @@ std::string zen::compress(const std::string_view stream, int level) //throw SysE
+     std::string output;
+     if (!stream.empty()) //don't dereference iterator into empty container!
+     {
+-        //save uncompressed stream size for decompression
+-        const uint64_t uncompressedSize = stream.size(); //use portable number type!
++        //save uncompressed stream size in portable little-endian order for decompression
++        const uint64_t uncompressedSize = stream.size();
+         output.resize(sizeof(uncompressedSize));
+-        std::memcpy(output.data(), &uncompressedSize, sizeof(uncompressedSize));
++        writeLe64(output.data(), uncompressedSize);
+ 
+         const size_t bufferEstimate = zlib_compressBound(stream.size()); //upper limit for buffer size, larger than input size!!!
+ 
+@@ -115,15 +139,17 @@ std::string zen::decompress(const std::string_view stream) //throw SysError
+     if (!stream.empty()) //don't dereference iterator into empty container!
+     {
+         //retrieve size of uncompressed data
+-        uint64_t uncompressedSize = 0; //use portable number type!
++        uint64_t uncompressedSize = 0;
+         if (stream.size() < sizeof(uncompressedSize))
+             throw SysError(L"zlib error: stream size < 8");
+ 
+-        std::memcpy(&uncompressedSize, stream.data(), sizeof(uncompressedSize));
++        uncompressedSize = readLe64(stream.data());
+ 
+         //attention: output MUST NOT be empty! Else it will pass a nullptr to zlib_decompress() => Z_STREAM_ERROR although "uncompressedSize == 0"!!!
+         if (uncompressedSize == 0) //cannot be 0: compress() directly maps empty -> empty container skipping zlib!
+             throw SysError(L"zlib error: uncompressed size == 0");
++        if (uncompressedSize > ZLIB_MAX_DECOMPRESS_BYTES)
++            throw SysError(L"zlib error: uncompressed size exceeds maximum limit");
+ 
+         try
+         {
+@@ -179,6 +205,8 @@ public:
+         if (bytesToRead == 0) //"read() with a count of 0 returns zero" => indistinguishable from end of file! => check!
+             throw std::logic_error(std::string(__FILE__) + '[' + numberTo<std::string>(__LINE__) + "] Contract violation!");
+ 
++        if (bytesToRead > std::numeric_limits<uInt>::max())
++            throw SysError(L"zlib error: read length exceeds uInt limit");
+         gzipStream_.next_out  = static_cast<Bytef*>(buffer);
+         gzipStream_.avail_out = static_cast<uInt>(bytesToRead);
+ 
+@@ -188,6 +216,8 @@ public:
+             if (gzipStream_.avail_in == 0 && !eof_)
+             {
+                 const size_t bytesRead = tryReadBlock_(bufIn_.data(), blockSize_); //throw X; may return short, only 0 means EOF!
++                if (bytesRead > std::numeric_limits<uInt>::max())
++                    throw SysError(L"zlib error: input block exceeds uInt limit");
+                 gzipStream_.next_in  = reinterpret_cast<z_const Bytef*>(bufIn_.data());
+                 gzipStream_.avail_in = static_cast<uInt>(bytesRead);
+                 if (bytesRead == 0)

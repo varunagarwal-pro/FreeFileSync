@@ -10,28 +10,32 @@
 namespace fff
 {
 inline
-bool sameFileTime(time_t lhs, time_t rhs, /*unsigned*/ int tolerance, const std::vector<unsigned int>& ignoreTimeShiftMinutes)
+bool sameFileTime(time_t lhs, time_t rhs, unsigned int tolerance, const std::vector<unsigned int>& ignoreTimeShiftMinutes)
 {
-    assert(tolerance >= 0);
-
     if (lhs < rhs)
         std::swap(lhs, rhs);
 
-    if (rhs > std::numeric_limits<time_t>::max() - tolerance) //protect against overflow!
+    const time_t maxTol = std::numeric_limits<time_t>::max();
+    const time_t tolSec = static_cast<uint64_t>(tolerance) > static_cast<uint64_t>(maxTol)
+                              ? maxTol
+                              : static_cast<time_t>(tolerance);
+
+    if (rhs > maxTol - tolSec) //protect against overflow!
         return true;
 
-    if (lhs <= rhs + tolerance)
+    if (lhs <= rhs + tolSec)
         return true;
 
     for (const unsigned int minutes : ignoreTimeShiftMinutes)
     {
         assert(minutes > 0);
-        const int shiftSec = static_cast<int>(minutes) * 60;
+        const uint64_t rawShift = static_cast<uint64_t>(minutes) * 60ULL;
+        const time_t shiftSec = rawShift > static_cast<uint64_t>(maxTol) ? maxTol : static_cast<time_t>(rawShift);
 
         time_t low  = rhs;
         time_t high = lhs;
 
-        if (low <= std::numeric_limits<time_t>::max() - shiftSec) //protect against overflow!
+        if (low <= maxTol - shiftSec) //protect against overflow!
             low += shiftSec;
         else
             high -= shiftSec;
@@ -39,10 +43,10 @@ bool sameFileTime(time_t lhs, time_t rhs, /*unsigned*/ int tolerance, const std:
         if (high < low)
             std::swap(high, low);
 
-        if (low > std::numeric_limits<time_t>::max() - tolerance) //protect against overflow!
+        if (low > maxTol - tolSec) //protect against overflow!
             return true;
 
-        if (high <= low + tolerance)
+        if (high <= low + tolSec)
             return true;
     }
 

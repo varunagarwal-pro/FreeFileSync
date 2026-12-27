@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <fcntl.h>
+#include <linux/falloc.h>
 #include <linux/fs.h>
 #include <memory>
 #include <sys/ioctl.h>
@@ -59,17 +60,18 @@ bool ext::tryFastCopyFile(const Zstring& sourceFile,
 #ifdef _WIN32
     return ext::win32::fastCopyFileW(sourceFile, targetFile, notifyUnbufferedIO, outResult);
 #else
-    struct stat srcStat = {};
-    if (::stat(sourceFile.c_str(), &srcStat) != 0)
-        return false; // Let standard zen::copyNewFile() throw rich FileError
-
-    if (!S_ISREG(srcStat.st_mode))
-        return false; // Pipes, sockets, etc. handled by standard path
-
-    const int fdSrc = ::open(sourceFile.c_str(), O_RDONLY | O_CLOEXEC);
+    // Open first with O_NONBLOCK and inspect via fstat() to avoid stat()->open() TOCTOU / FIFO block.
+    const int fdSrc = ::open(sourceFile.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
     if (fdSrc == -1)
         return false;
     ZEN_ON_SCOPE_EXIT(::close(fdSrc));
+
+    struct stat srcStat = {};
+    if (::fstat(fdSrc, &srcStat) != 0)
+        return false;
+
+    if (!S_ISREG(srcStat.st_mode))
+        return false; // Pipes, sockets, etc. handled by standard path
 
     (void)::posix_fadvise(fdSrc, 0, 0, POSIX_FADV_SEQUENTIAL);
 
@@ -85,6 +87,8 @@ bool ext::tryFastCopyFile(const Zstring& sourceFile,
             (void)::unlink(targetFile.c_str());
     );
 
+    if (srcStat.st_size < 0)
+        return false;
     const uint64_t totalSize = static_cast<uint64_t>(srcStat.st_size);
     uint64_t copiedBytes = 0;
 
@@ -97,6 +101,16 @@ bool ext::tryFastCopyFile(const Zstring& sourceFile,
     }
     else
     {
+#ifdef FALLOC_FL_KEEP_SIZE
+        // Preallocate extent space without silent zero-fill fallback (never posix_fallocate).
+        // Skip sparse source files so fallocate does not materialize holes into physical blocks.
+        const uint64_t expectedBlocks = (totalSize / 512ULL) + (totalSize % 512ULL != 0 ? 1ULL : 0ULL);
+        const bool isSparse = srcStat.st_blocks >= 0 &&
+                              static_cast<uint64_t>(srcStat.st_blocks) < expectedBlocks;
+        if (totalSize > 0 && !isSparse)
+            (void)::fallocate(fdDst, FALLOC_FL_KEEP_SIZE, 0, static_cast<off_t>(totalSize));
+#endif
+
         // Tier 2: In-kernel zero-copy via copy_file_range() in 8 MiB chunks
         bool useUserspaceFallback = false;
         while (copiedBytes < totalSize)
@@ -174,6 +188,12 @@ bool ext::tryFastCopyFile(const Zstring& sourceFile,
                             throw FileError(replaceCpy(_("Cannot write file %x."), L"%x", fmtPath(targetFile)), formatSystemError("write", ec));
                         return false;
                     }
+                    if (w == 0)
+                    {
+                        if (copiedBytes > 0)
+                            throw FileError(replaceCpy(_("Cannot write file %x."), L"%x", fmtPath(targetFile)), L"Zero-byte write returned.");
+                        return false;
+                    }
                     written += static_cast<size_t>(w);
                 }
 
@@ -206,7 +226,12 @@ bool ext::tryFastCopyFile(const Zstring& sourceFile,
 
     struct stat dstStat = {};
     if (::fstat(fdDst, &dstStat) != 0)
+    {
+        const int ec = errno;
+        if (copiedBytes > 0)
+            throw FileError(replaceCpy(_("Cannot read file attributes of %x."), L"%x", fmtPath(targetFile)), formatSystemError("fstat", ec));
         return false;
+    }
 
     if (static_cast<uint64_t>(dstStat.st_size) != copiedBytes || copiedBytes < totalSize)
     {

@@ -340,6 +340,14 @@ void ext::traverseFolderRecursiveParallel(
     if (workload.empty())
         return;
 
-    const size_t effectiveOps = getEffectiveParallelOps(parallelOps, true);
+    ext::VolumeType volType = ext::VolumeType::Unknown;
+#ifdef _WIN32
+    for (const auto& [dirPath, cb] : workload)
+    {
+        (void)cb;
+        volType = ext::mergeVolumeType(volType, ext::win32::getVolumeType(dirPath));
+    }
+#endif
+    const size_t effectiveOps = getEffectiveParallelOps(parallelOps, true, volType);
     ParallelScanCoordinator coordinator(workload, effectiveOps);
 }

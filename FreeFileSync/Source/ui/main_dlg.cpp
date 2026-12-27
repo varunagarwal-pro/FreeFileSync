@@ -862,7 +862,16 @@ MainDialog::MainDialog(const FfsGuiConfig& guiCfg, const std::vector<Zstring>& c
 #endif
             const wxFileName rtsPath(exePath.GetPath(), rtsName);
             if (rtsPath.FileExists())
-                wxExecute(wxT(""") + rtsPath.GetFullPath() + wxT("""), wxEXEC_ASYNC);
+            {
+                const wxString rtsFull = rtsPath.GetFullPath();
+#ifdef _WIN32
+                const wchar_t* const argv[] = { rtsFull.wc_str(), nullptr };
+#else
+                const wxScopedCharBuffer rtsUtf8 = rtsFull.utf8_str();
+                const char* const argv[] = { rtsUtf8.data(), nullptr };
+#endif
+                wxExecute(argv, wxEXEC_ASYNC);
+            }
             else
                 wxExecute(rtsName, wxEXEC_ASYNC);
         });
@@ -6343,7 +6352,7 @@ void MainDialog::onMenuOptions(wxCommandEvent& event)
                 try
                 {
                     //run async, but give consoleExecute() some "time to fail"
-                    const auto& [exitCode, output] = consoleExecute(ffsLaunchPath, 100 /*timeoutMs*/); //throw SysError, SysErrorTimeOut
+                    const auto& [exitCode, output] = consoleExecute(escapeCommandArg(ffsLaunchPath), 100 /*timeoutMs*/); //throw SysError, SysErrorTimeOut
                     if (exitCode != 0)
                         throw SysError(formatSystemError("", replaceCpy(_("Exit code %x"), L"%x", numberTo<std::wstring>(exitCode)), utfTo<std::wstring>(output)));
                 }

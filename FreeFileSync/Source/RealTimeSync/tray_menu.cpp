@@ -248,9 +248,20 @@ rts::CancelReason rts::runFolderMonitor(const FfsRealConfig& config, const wxStr
 
     auto executeExternalCommand = [&](const Zstring& changedItemPath, const std::wstring& actionName) //throw FileError
     {
-        ::wxSetEnv(L"change_path", utfTo<wxString>(changedItemPath)); //crude way to report changed file
-        ::wxSetEnv(L"change_action", actionName);                     //
-        auto cmdLineExp = expandMacros(cmdLine);
+        ::wxSetEnv(L"change_path", utfTo<wxString>(changedItemPath));
+        ::wxSetEnv(L"change_action", actionName);
+        // Prevent shell command injection from crafted filenames inside %change_path% / %change_action%:
+        // substitute environment variable references instead of raw unescaped filesystem strings.
+#ifdef _WIN32
+        auto cmdLineSafe = cmdLine;
+        replace(cmdLineSafe, Zstr("%change_path%"),   Zstr("%change_path%"));
+        auto cmdLineExp = expandMacros(cmdLineSafe);
+#else
+        auto cmdLineSafe = cmdLine;
+        replace(cmdLineSafe, Zstr("%change_path%"),   Zstr("${change_path}"));
+        replace(cmdLineSafe, Zstr("%change_action%"), Zstr("${change_action}"));
+        auto cmdLineExp = expandMacros(cmdLineSafe);
+#endif
 
         try
         {

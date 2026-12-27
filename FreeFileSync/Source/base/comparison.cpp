@@ -6,6 +6,9 @@
 
 #include "comparison.h"
 #include "../ext/parallel_sync.h"
+#ifdef _WIN32
+#include "../ext/win32/win32_hal.h"
+#endif
 #include <zen/perf.h>
 #include <zen/process_priority.h>
 #include <zen/time.h>
@@ -524,6 +527,8 @@ std::vector<SharedRef<BaseFolderPair>> ComparisonBuffer::compareByContent(const 
     {
         ParallelOps& parallelOpsL; //
         ParallelOps& parallelOpsR; //consider aliasing!
+        bool isLocalNative = true;
+        ext::VolumeType volumeType = ext::VolumeType::Unknown;
         RingBuffer<FilePair*> filesToCompareBytewise;
     };
     std::vector<BinaryWorkload> fpWorkload;
@@ -532,7 +537,18 @@ std::vector<SharedRef<BaseFolderPair>> ComparisonBuffer::compareByContent(const 
     {
         ParallelOps& posL = parallelOpsStatus[basePathL.afsDevice];
         ParallelOps& posR = parallelOpsStatus[basePathR.afsDevice];
-        fpWorkload.push_back({posL, posR, std::move(filesToCompareBytewise)});
+        const Zstring nativeL = getNativeItemPath(basePathL);
+        const Zstring nativeR = getNativeItemPath(basePathR);
+        const bool isLocalNative = !nativeL.empty() && !nativeR.empty();
+        ext::VolumeType volType = ext::VolumeType::Unknown;
+#ifdef _WIN32
+        if (isLocalNative)
+        {
+            volType = ext::mergeVolumeType(volType, ext::win32::getVolumeType(nativeL));
+            volType = ext::mergeVolumeType(volType, ext::win32::getVolumeType(nativeR));
+        }
+#endif
+        fpWorkload.push_back({posL, posR, isLocalNative, volType, std::move(filesToCompareBytewise)});
     };
 
     std::vector<SharedRef<BaseFolderPair>> output;
@@ -604,8 +620,10 @@ std::vector<SharedRef<BaseFolderPair>> ComparisonBuffer::compareByContent(const 
                 BinaryWorkload& bwl = fpWorkload[j];
                 ParallelOps& posL = bwl.parallelOpsL;
                 ParallelOps& posR = bwl.parallelOpsR;
-                const size_t maxOps = ext::getEffectiveParallelOps(1, true);
-                const size_t newTaskCount = std::min({maxOps - posL.current, maxOps - posR.current, bwl.filesToCompareBytewise.size()});
+                const size_t maxOps = ext::getEffectiveParallelOps(1, bwl.isLocalNative, bwl.volumeType);
+                const size_t availL = posL.current < maxOps ? (maxOps - posL.current) : 0;
+                const size_t availR = posR.current < maxOps ? (maxOps - posR.current) : 0;
+                const size_t newTaskCount = std::min({availL, availR, bwl.filesToCompareBytewise.size()});
                 if (&posL != &posR)
                     posL.current += newTaskCount; //
                 posR.current += newTaskCount;     //consider aliasing!

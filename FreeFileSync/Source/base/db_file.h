@@ -64,13 +64,13 @@ struct InSyncFolder
 
     void addFile(const Zstring& fileName, const InSyncDescrFile& descrL, const InSyncDescrFile& descrR, CompareVariant cmpVar, uint64_t fileSize)
     {
-            files.emplace(fileName, InSyncFile {descrL, descrR, cmpVar, fileSize});
+        [[maybe_unused]] const auto [it, inserted] = files.emplace(fileName, InSyncFile {descrL, descrR, cmpVar, fileSize});
         assert(inserted);
     }
 
     void addSymlink(const Zstring& linkName, const InSyncDescrLink& descrL, const InSyncDescrLink& descrR, CompareVariant cmpVar)
     {
-            symlinks.emplace(linkName, InSyncSymlink {descrL, descrR, cmpVar});
+        [[maybe_unused]] const auto [it, inserted] = symlinks.emplace(linkName, InSyncSymlink {descrL, descrR, cmpVar});
         assert(inserted);
     }
 };

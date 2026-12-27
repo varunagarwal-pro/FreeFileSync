@@ -116,14 +116,11 @@ HttpSession::Result HttpSession::perform(const std::string& serverRelPath,
     //Linux/macOS: libcurl *does* set SOCK_CLOEXEC/FD_CLOEXEC for us: https://github.com/curl/curl/pull/18968 https://github.com/curl/curl/pull/20442
 
     //libcurl forwards this char-string to OpenSSL as is, which - thank god - accepts UTF8
-    if (caCertFilePath_.empty())
-    {
-        setCurlOption({CURLOPT_CAINFO, 0}); //throw SysError
-        setCurlOption({CURLOPT_SSL_VERIFYPEER, 0}); //throw SysError
-        setCurlOption({CURLOPT_SSL_VERIFYHOST, 0}); //throw SysError
-        //see remarks in ftp.cpp
-    }
-    else
+    // Fail closed with strict TLS verification even if no custom CA bundle path was provided:
+    // libcurl falls back to the OS/system trust store with VERIFYPEER=1 and VERIFYHOST=2.
+    setCurlOption({CURLOPT_SSL_VERIFYPEER, 1L}); //throw SysError
+    setCurlOption({CURLOPT_SSL_VERIFYHOST, 2L}); //throw SysError
+    if (!caCertFilePath_.empty())
         setCurlOption({CURLOPT_CAINFO, caCertFilePath_.c_str()}); //throw SysError
     //hopefully latest version from https://curl.haxx.se/docs/caextract.html
     //CURLOPT_SSL_VERIFYPEER => already active by default
@@ -180,7 +177,6 @@ HttpSession::Result HttpSession::perform(const std::string& serverRelPath,
                 [!] let's NOT use "incomplete read Posix semantics" for libcurl!
                 who knows if libcurl buffers properly, or if it requests incomplete packages!?     */
             const size_t bytesRead = readRequest({buffer, bytesToRead}); //throw X; return "bytesToRead" bytes unless end of stream
-            assert(bytesRead == bytesToRead || readRequest({buffer, bytesToRead}) == 0);
             return bytesRead;
         }
         catch (...)

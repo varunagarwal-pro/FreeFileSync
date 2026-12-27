@@ -60,6 +60,7 @@ protected:
     ~FileBase();
 
     void setStatBuffered(const StatType& fileInfo) { statBuf_ = fileInfo; }
+    void resetHandle() noexcept { hFile_ = invalidFileHandle; }
 
 private:
     FileBase           (const FileBase&) = delete;

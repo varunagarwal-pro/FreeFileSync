@@ -156,7 +156,8 @@ void showUpdateAvailableDialog(wxWindow* parent, const std::string& onlineVersio
 
 std::string getOnlineVersion(const std::vector<std::pair<std::string, std::string>>& /*postParams*/) //throw SysError
 {
-    return ext::github_updater::fetchLatestVersion(ffsUpdateCheckUserAgent, FFS_VERSION_SEPARATOR); //throw SysError
+    const Zstring caCertPath = appendPath(getResourceDirPath(), Zstr("cacert.pem"));
+    return ext::github_updater::fetchLatestVersion(ffsUpdateCheckUserAgent, FFS_VERSION_SEPARATOR, caCertPath); //throw SysError
 }
 
 
@@ -189,56 +190,58 @@ bool fff::haveNewerVersionOnline(const std::string& onlineVersion)
 
 void fff::checkForUpdateNow(wxWindow& parent, std::string& lastOnlineVersion)
 {
-    try
+    for (;;)
     {
-        const std::string onlineVersion = getOnlineVersion(geHttpPostParameters()); //throw SysError
-        lastOnlineVersion = onlineVersion;
-
-        if (haveNewerVersionOnline(onlineVersion))
-            showUpdateAvailableDialog(&parent, onlineVersion);
-        else
+        try
         {
-            std::wstring ffsVersionName = L"FreeFileSync " + utfTo<std::wstring>(ffsVersion);
-            showNotificationDialog(&parent, DialogInfoType::info, PopupDialogCfg().
-                                   setIcon(loadImage("update_check")).
-                                   setTitle(_("Check for Software Updates")).
-                                   setMainInstructions(replaceCpy(_("FreeFileSync is up-to-date."), L"FreeFileSync", ffsVersionName)));
-        }
-    }
-    catch (const SysError& e)
-    {
-        if (internetIsAlive())
-        {
-            if (lastOnlineVersion.empty() || lastOnlineVersion == getUnknownVersionTag())
-                lastOnlineVersion = ffsVersion;
+            const std::string onlineVersion = getOnlineVersion(geHttpPostParameters()); //throw SysError
+            lastOnlineVersion = onlineVersion;
 
-            switch (showConfirmationDialog(&parent, DialogInfoType::error, PopupDialogCfg().
-                                           setTitle(_("Check for Software Updates")).
-                                           setMainInstructions(_("Cannot find current FreeFileSync version number online. A newer version is likely available. Check manually now?")).
-                                           setDetailInstructions(e.toString()), _("&Check"), _("&Retry")))
+            if (haveNewerVersionOnline(onlineVersion))
+                showUpdateAvailableDialog(&parent, onlineVersion);
+            else
             {
-                case ConfirmationButton2::accept:
-                    openBrowserForDownload(&parent);
-                    break;
-                case ConfirmationButton2::accept2: //retry
-                    checkForUpdateNow(parent, lastOnlineVersion); //note: retry via recursion!!!
-                    break;
-                case ConfirmationButton2::cancel:
-                    break;
+                std::wstring ffsVersionName = L"FreeFileSync " + utfTo<std::wstring>(ffsVersion);
+                showNotificationDialog(&parent, DialogInfoType::info, PopupDialogCfg().
+                                       setIcon(loadImage("update_check")).
+                                       setTitle(_("Check for Software Updates")).
+                                       setMainInstructions(replaceCpy(_("FreeFileSync is up-to-date."), L"FreeFileSync", ffsVersionName)));
             }
+            return;
         }
-        else
-            switch (showConfirmationDialog(&parent, DialogInfoType::error, PopupDialogCfg().
-                                           setTitle(_("Check for Software Updates")).
-                                           setMainInstructions(replaceCpy(_("Unable to connect to %x."), L"%x", L"github.com")).
-                                           setDetailInstructions(e.toString()), _("&Retry")))
+        catch (const SysError& e)
+        {
+            if (internetIsAlive())
             {
-                case ConfirmationButton::accept: //retry
-                    checkForUpdateNow(parent, lastOnlineVersion); //note: retry via recursion!!!
-                    break;
-                case ConfirmationButton::cancel:
-                    break;
+                if (lastOnlineVersion.empty() || lastOnlineVersion == getUnknownVersionTag())
+                    lastOnlineVersion = ffsVersion;
+
+                switch (showConfirmationDialog(&parent, DialogInfoType::error, PopupDialogCfg().
+                                               setTitle(_("Check for Software Updates")).
+                                               setMainInstructions(_("Cannot find current FreeFileSync version number online. A newer version is likely available. Check manually now?")).
+                                               setDetailInstructions(e.toString()), _("&Check"), _("&Retry")))
+                {
+                    case ConfirmationButton2::accept:
+                        openBrowserForDownload(&parent);
+                        return;
+                    case ConfirmationButton2::accept2: //retry
+                        continue;
+                    case ConfirmationButton2::cancel:
+                        return;
+                }
             }
+            else
+                switch (showConfirmationDialog(&parent, DialogInfoType::error, PopupDialogCfg().
+                                               setTitle(_("Check for Software Updates")).
+                                               setMainInstructions(replaceCpy(_("Unable to connect to %x."), L"%x", L"github.com")).
+                                               setDetailInstructions(e.toString()), _("&Retry")))
+                {
+                    case ConfirmationButton::accept: //retry
+                        continue;
+                    case ConfirmationButton::cancel:
+                        return;
+                }
+        }
     }
 }
 

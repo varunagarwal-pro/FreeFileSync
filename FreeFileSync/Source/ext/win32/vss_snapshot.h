@@ -1,6 +1,7 @@
 #pragma once
 
 #ifdef _WIN32
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -54,6 +55,7 @@ private:
 
     std::mutex mtx_;
     std::unordered_map<std::wstring, SnapshotEntry> volumeCache_;
+    std::unordered_map<std::wstring, std::shared_ptr<std::mutex>> volumeCreateMtx_;
 };
 } // namespace ext::win32
 #endif

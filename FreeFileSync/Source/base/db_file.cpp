@@ -1073,9 +1073,9 @@ void fff::saveLastSynchronousState(const BaseFolderPair& baseFolder, bool transa
                 {
                     //rename temp file (almost) transactionally: without write access, file creation would have failed
                     AFS::removeFileIfExists(ctx.itemPath);            //throw FileError
-                    AFS::moveAndRenameItem(*dbPathTmp, ctx.itemPath); //throw FileError, (ErrorMoveUnsupported)
-
-                    dbPathTmp = std::nullopt; //basically a "ScopeGuard::dismiss()"
+                    const AbstractPath savedTmp = *dbPathTmp;
+                    dbPathTmp = std::nullopt; //do NOT delete tmp if move fails after original DB was removed!
+                    AFS::moveAndRenameItem(savedTmp, ctx.itemPath);   //throw FileError, (ErrorMoveUnsupported)
                 }, ctx.acb);
             });
     }

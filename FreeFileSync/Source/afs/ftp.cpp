@@ -392,8 +392,8 @@ public:
         //thread-safety: https://curl.haxx.se/libcurl/c/threadsafe.html
         setCurlOption({CURLOPT_NOSIGNAL, 1}); //throw SysError
 
-        //allow PASV IP: some FTP servers really use IP different from control connection
-        setCurlOption({CURLOPT_FTP_SKIP_PASV_IP, 0}); //throw SysError
+        // Default to ignoring arbitrary server-supplied PASV IPs to prevent FTP bounce / SSRF.
+        setCurlOption({CURLOPT_FTP_SKIP_PASV_IP, 1L}); //throw SysError
         //let's not hold our breath until Curl adds a reasonable PASV handling => patch libcurl accordingly!
         //https://github.com/curl/curl/issues/1455
         //https://github.com/curl/curl/pull/1470
@@ -492,22 +492,9 @@ public:
         setCurlOption({CURLOPT_SHARE, curlShare}); //throw SysError
 #endif
 
-        //TODO: FTP option to require certificate checking?
-#if 0
-        setCurlOption({CURLOPT_CAINFO, "cacert.pem"}); //throw SysError
-        //hopefully latest version from https://curl.haxx.se/docs/caextract.html
-        //libcurl forwards this char-string to OpenSSL as is, which (thank god) accepts UTF8
-#else
-        setCurlOption({CURLOPT_CAINFO, 0}); //throw SysError
-        //be explicit: "even when [CURLOPT_SSL_VERIFYPEER] is disabled [...] curl may still load the certificate file specified in CURLOPT_CAINFO."
-
-        //check if server certificate can be trusted? (Default: 1L)
-        //  => may fail with: "CURLE_PEER_FAILED_VERIFICATION: SSL certificate problem: certificate has expired"
-        setCurlOption({CURLOPT_SSL_VERIFYPEER, 0}); //throw SysError
-        //check that server name matches the name in the certificate? (Default: 2L)
-        //  => may fail with: "CURLE_PEER_FAILED_VERIFICATION: SSL: no alternative certificate subject name matches target host name 'freefilesync.org'"
-        setCurlOption({CURLOPT_SSL_VERIFYHOST, 0}); //throw SysError
-#endif
+        // Enforce TLS certificate and hostname verification on FTPS connections.
+        setCurlOption({CURLOPT_SSL_VERIFYPEER, 1L}); //throw SysError
+        setCurlOption({CURLOPT_SSL_VERIFYHOST, 2L}); //throw SysError
         if (sessionCfg_.useTls) //https://tools.ietf.org/html/rfc4217
         {
             //require SSL for both control and data:
@@ -515,10 +502,6 @@ public:
             //try TLS first, then SSL (currently: CURLFTPAUTH_DEFAULT == CURLFTPAUTH_SSL):
             setCurlOption({CURLOPT_FTPSSLAUTH, CURLFTPAUTH_TLS}); //throw SysError
         }
-
-        //support older FTP servers with less than 2048 bit TLS keys ("CURLE_SSL_CONNECT_ERROR: TLS connect error: error:0A00018A:SSL routines::dh key too small")
-        //=> OpenSSL defaults to security level 2 (unless OPENSSL_TLS_SECURITY_LEVEL=level is defined during compilation) https://docs.openssl.org/master/man3/SSL_CTX_set_security_level/
-        setCurlOption({CURLOPT_SSL_CIPHER_LIST, "DEFAULT:@SECLEVEL=1"}); //throw SysError
 
         for (const CurlOption& option : extraOptions)
             setCurlOption(option); //throw SysError
@@ -566,6 +549,8 @@ public:
     //returns server response (header data)
     std::string runSingleFtpCommand(const std::string& ftpCmd, bool requireUtf8) //throw SysError, SysErrorFtpProtocol
     {
+        if (ftpCmd.find_first_of(std::string_view("\r\n\0", 3)) != std::string::npos)
+            throw SysError(L"Rejected FTP command containing control characters (CR/LF/NUL).");
         CurlSlist quote;
         quote.append(ftpCmd);
 
@@ -1621,6 +1606,9 @@ private:
             item.itemName = session.serverToUtfEncoding(itemName); //throw SysError
             if (item.type == AFS::ItemType::folder && endsWith(item.itemName, Zstr('/')))
                 item.itemName.pop_back();
+            if (item.itemName.empty() || item.itemName == Zstr(".") || item.itemName == Zstr("..") ||
+                item.itemName.find_first_of(std::string_view("/\\\0", 3)) != std::string::npos)
+                throw SysError(L"Rejected unsafe FTP entry name containing path separators or NUL.");
 
             item.modTime = modTime;
 

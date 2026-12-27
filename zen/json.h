@@ -514,8 +514,12 @@ private:
     JsonParser           (const JsonParser&) = delete;
     JsonParser& operator=(const JsonParser&) = delete;
 
-    JsonValue parseValue() //throw JsonParsingError
+    JsonValue parseValue(int depth = 0) //throw JsonParsingError
     {
+        constexpr int kMaxJsonDepth = 256;
+        if (depth > kMaxJsonDepth)
+            throw JsonParsingError(scn_.posRow(), scn_.posCol());
+
         if (token().type == TokenType::curlyOpen)
         {
             nextToken(); //throw JsonParsingError
@@ -531,7 +535,7 @@ private:
 
                     consumeToken(TokenType::colon); //throw JsonParsingError
 
-                    JsonValue value = parseValue(); //throw JsonParsingError
+                    JsonValue value = parseValue(depth + 1); //throw JsonParsingError
                     jval.objectVal.set(std::move(name), std::move(value));
 
                     if (token().type != TokenType::comma)
@@ -551,7 +555,7 @@ private:
             if (token().type != TokenType::squareClose)
                 for (;;)
                 {
-                    JsonValue value = parseValue();  //throw JsonParsingError
+                    JsonValue value = parseValue(depth + 1);  //throw JsonParsingError
                     jval.arrayVal.emplace_back(std::move(value));
 
                     if (token().type != TokenType::comma)

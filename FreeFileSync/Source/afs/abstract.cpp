@@ -21,7 +21,18 @@ AfsPath fff::sanitizeDeviceRelativePath(Zstring relPath)
     if constexpr (FILE_NAME_SEPARATOR != Zstr('/' )) replace(relPath, Zstr('/'),  FILE_NAME_SEPARATOR);
     if constexpr (FILE_NAME_SEPARATOR != Zstr('\\')) replace(relPath, Zstr('\\'), FILE_NAME_SEPARATOR);
     trim(relPath, TrimSide::both, [](Zchar c) { return c == FILE_NAME_SEPARATOR; });
-    return AfsPath(relPath);
+
+    // Reject path-traversal segments ("..") from untrusted/remote paths.
+    Zstring safe;
+    for (const ZstringView part : splitCpy<ZstringView>(relPath, FILE_NAME_SEPARATOR, SplitOnEmpty::skip))
+    {
+        if (part == Zstr(".") || part == Zstr(".."))
+            continue;
+        if (!safe.empty())
+            safe += FILE_NAME_SEPARATOR;
+        safe.append(part.data(), part.size());
+    }
+    return AfsPath(safe);
 }
 
 
@@ -200,7 +211,9 @@ AFS::FileCopyResult AFS::copyFileTransactional(const AbstractPath& sourcePath, c
         while (tmpName.size() > 200) //BUT don't trim short names! we want early failure on filename-related issues
             tmpName = getUnicodeSubstring<Zstring>(tmpName, 0 /*uniPosFirst*/, unicodeLength(tmpName) / 2 /*uniPosLast*/); //consider UTF encoding when cutting in the middle! (e.g. for macOS)
 
-        const Zstring& shortGuid = printNumber<Zstring>(Zstr("%04x"), static_cast<unsigned int>(getCrc16(generateGUID())));
+        const std::string guid = generateGUID();
+        const Zstring shortGuid = printNumber<Zstring>(Zstr("%08x"), static_cast<unsigned int>(getCrc32(guid))) +
+                                  printNumber<Zstring>(Zstr("%04x"), static_cast<unsigned int>(getCrc16(guid)));
 
         const AbstractPath targetPathTmp = appendRelPath(*parentPath, tmpName + Zstr('-') + //don't use '~': some FTP servers *silently* replace it with '_'!
                                                          shortGuid + TEMP_FILE_ENDING);
@@ -208,13 +221,21 @@ AFS::FileCopyResult AFS::copyFileTransactional(const AbstractPath& sourcePath, c
 
         const FileCopyResult result = copyFilePlain(targetPathTmp); //throw FileError, ErrorFileLocked
 
-        //transactional behavior: ensure cleanup; not needed before copyFilePlain() which is already transactional
-        ZEN_ON_SCOPE_FAIL( try { removeFilePlain(targetPathTmp); }
-                               catch (const FileError& e) { logExtraError(e.toString()); });
+        //transactional behavior: ensure cleanup ONLY if the original target has not already been deleted!
+        bool targetDeleted = false;
+        ZEN_ON_SCOPE_FAIL(
+            if (!targetDeleted)
+            {
+                try { removeFilePlain(targetPathTmp); }
+                catch (const FileError& e) { logExtraError(e.toString()); }
+            });
 
         //have target file deleted (after read access on source and target has been confirmed) => allow for almost transactional overwrite
         if (onDeleteTargetFile)
+        {
             onDeleteTargetFile(); //throw X
+            targetDeleted = true;
+        }
 
         //already existing: undefined behavior! (e.g. fail/overwrite)
         moveAndRenameItem(targetPathTmp, targetPath); //throw FileError, (ErrorMoveUnsupported)

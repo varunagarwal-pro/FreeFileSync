@@ -81,26 +81,51 @@ def main() -> int:
 
     with zipfile.ZipFile(bundle_path, "r") as zf:
         names = zf.namelist()
-        norm_to_zip = {normalize_zip_rel_path(n): n for n in names}
+        norm_to_zip: dict[str, str] = {}
+        top_dirs: set[str] = set()
+        for n in names:
+            norm = normalize_zip_rel_path(n)
+            if norm in norm_to_zip:
+                print(f"FAIL: Duplicate normalized zip entry: {norm}", file=sys.stderr)
+                return 1
+            norm_to_zip[norm] = n
+            if norm != ".":
+                top_dirs.add(norm.split("/", 1)[0])
+
+        if len(top_dirs) != 1:
+            print(f"FAIL: Expected exactly one top-level bundle directory, found: {sorted(top_dirs)}", file=sys.stderr)
+            return 1
+        root_prefix = next(iter(top_dirs))
+
         for req in required_suffixes:
-            if not any(n.endswith(req) for n in names):
-                print(f"FAIL: Missing required portable entry ending with '{req}'", file=sys.stderr)
+            expected_norm = f"{root_prefix}/{req}"
+            if expected_norm not in norm_to_zip:
+                print(f"FAIL: Missing required portable entry '{expected_norm}'", file=sys.stderr)
                 return 1
 
         # 1. Verify 64-bit x86_64 ELF64 / AMD64 PE32+ headers
-        for bin_suffix in (f"Bin/FreeFileSync{exe_ext}", f"Bin/RealTimeSync{exe_ext}"):
-            entry = next(n for n in names if n.endswith(bin_suffix))
+        required_bins = {
+            f"{root_prefix}/Bin/FreeFileSync{exe_ext}",
+            f"{root_prefix}/Bin/RealTimeSync{exe_ext}",
+        }
+        for bin_norm in sorted(required_bins):
+            entry = norm_to_zip[bin_norm]
             if not verify_64bit_binary(zf.read(entry), args.platform, entry):
                 return 1
 
-        # 2. Verify SHA256SUMS.txt matches actual binary bytes
-        sums_entry = next(n for n in names if n.endswith("SHA256SUMS.txt"))
+        # 2. Verify SHA256SUMS.txt matches actual binary bytes and covers both executables
+        sums_entry = norm_to_zip[f"{root_prefix}/SHA256SUMS.txt"]
         sums_text = zf.read(sums_entry).decode("utf-8")
+        verified_paths: set[str] = set()
         for line in sums_text.splitlines():
             line = line.strip()
-            if not line:
+            if not line or line.startswith("#"):
                 continue
-            expected_hex, rel_path = line.split(None, 1)
+            parts = line.split(None, 1)
+            if len(parts) != 2:
+                print(f"FAIL: Malformed SHA256SUMS line: {line}", file=sys.stderr)
+                return 1
+            expected_hex, rel_path = parts
             norm_path = normalize_zip_rel_path(rel_path)
             if norm_path not in norm_to_zip:
                 print(f"FAIL: SHA256SUMS entry not in zip: {rel_path} (normalized: {norm_path})", file=sys.stderr)
@@ -109,14 +134,24 @@ def main() -> int:
             if actual_hex.lower() != expected_hex.lower():
                 print(f"FAIL: SHA256 mismatch for {norm_path}", file=sys.stderr)
                 return 1
+            verified_paths.add(norm_path)
 
-        # 3. Verify bundled Icons.zip CRC32
-        icons_entry = next(n for n in names if n.endswith("Resources/Icons.zip"))
+        missing_from_sums = required_bins - verified_paths
+        if missing_from_sums:
+            print(f"FAIL: SHA256SUMS.txt missing required binaries: {sorted(missing_from_sums)}", file=sys.stderr)
+            return 1
+
+        # 3. Verify bundled Icons.zip CRC32 and expected entry count
+        icons_entry = norm_to_zip[f"{root_prefix}/Resources/Icons.zip"]
         with zipfile.ZipFile(io.BytesIO(zf.read(icons_entry)), "r") as izf:
             if izf.testzip() is not None:
                 print("FAIL: Corrupt CRC32 inside bundled Icons.zip", file=sys.stderr)
                 return 1
-            for info in izf.infolist():
+            infos = izf.infolist()
+            if len(infos) != 200:
+                print(f"FAIL: Expected 200 entries in bundled Icons.zip, found {len(infos)}", file=sys.stderr)
+                return 1
+            for info in infos:
                 if (zlib.crc32(izf.read(info.filename)) & 0xFFFFFFFF) != info.CRC:
                     print(f"FAIL: CRC mismatch in bundled Icons.zip: {info.filename}", file=sys.stderr)
                     return 1

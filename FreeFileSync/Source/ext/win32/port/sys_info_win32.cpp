@@ -37,8 +37,9 @@ std::wstring readRegString(HKEY root, const wchar_t* subKey, const wchar_t* valu
         (type != REG_SZ && type != REG_EXPAND_SZ) || cbData == 0)
         return {};
 
-    std::wstring buf(cbData / sizeof(wchar_t), L'\0');
-    if (::RegQueryValueExW(hKey, valueName, nullptr, &type, reinterpret_cast<LPBYTE>(buf.data()), &cbData) != ERROR_SUCCESS)
+    std::wstring buf((cbData + sizeof(wchar_t) - 1) / sizeof(wchar_t), L'\0');
+    DWORD bufBytes = static_cast<DWORD>(buf.size() * sizeof(wchar_t));
+    if (::RegQueryValueExW(hKey, valueName, nullptr, &type, reinterpret_cast<LPBYTE>(buf.data()), &bufBytes) != ERROR_SUCCESS)
         return {};
 
     while (!buf.empty() && buf.back() == L'\0')

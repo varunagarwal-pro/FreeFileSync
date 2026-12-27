@@ -211,7 +211,14 @@ ImageBuffer::ImageBuffer(const Zstring& zipPath) //throw FileError
         //do NOT rely on wxConvLocal! On failure shows unhelpful popup "Cannot convert from the charset 'Unknown encoding (-1)'!"
 
         while (const auto& entry = std::unique_ptr<wxZipEntry>(zipStream.GetNextEntry())) //take ownership!
-            if (std::string stream(entry->GetSize(), '\0');
+        {
+            const wxFileOffset entrySize = entry->GetSize();
+            constexpr wxFileOffset kMaxIconEntryBytes = 32 * 1024 * 1024;
+            if (entrySize < 0 || entrySize > kMaxIconEntryBytes)
+                throw FileError(replaceCpy(_("Cannot read file %x."), L"%x", fmtPath(zipPath)),
+                                L"Invalid or oversized ZIP entry: " + utfTo<std::wstring>(entry->GetName()));
+
+            if (std::string stream(static_cast<size_t>(entrySize), '\0');
                 zipStream.ReadAll(stream.data(), stream.size()))
             {
                 if (entry->GetCrc() != getCrc32(stream)) //wxZip does NOT check CRC32!
@@ -222,6 +229,7 @@ ImageBuffer::ImageBuffer(const Zstring& zipPath) //throw FileError
             }
             else
                 break; //error
+        }
 
         if (zipStream.GetLastError() != wxSTREAM_EOF || !zipLog.GetMessages().empty())
             throw FileError(replaceCpy(_("Cannot read file %x."), L"%x", fmtPath(zipPath)), utfTo<std::wstring>(zipLog.GetMessages()));

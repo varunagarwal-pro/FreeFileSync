@@ -1,0 +1,557 @@
+diff --git a/FreeFileSync/Source/Makefile b/FreeFileSync/Source/Makefile
+index d42f02c..675491c 100755
+--- a/FreeFileSync/Source/Makefile
++++ b/FreeFileSync/Source/Makefile
+@@ -31,6 +31,11 @@ LDFLAGS  += $(shell pkg-config --libs libidn2)
+ CXXFLAGS += $(shell pkg-config --cflags libssh2)
+ LDFLAGS  += $(shell pkg-config --libs libssh2)
+ 
++CXXFLAGS += $(shell pkg-config --cflags zlib)
++LDFLAGS  += $(shell pkg-config --libs zlib)
++
++CXXFLAGS += -DMAX_SFTP_READ_SIZE=30000 -DMAX_SFTP_OUTGOING_SIZE=30000
++
+ CXXFLAGS += $(shell pkg-config --cflags gtk+-3.0)
+ #treat as system headers so that warnings are hidden:
+ CXXFLAGS += -isystem/usr/include/gtk-3.0
+@@ -139,7 +144,7 @@ all: ../Build/Bin/$(exeName)
+ 
+ ../Build/Bin/$(exeName): $(objFiles)
+ 	mkdir -p $(dir $@)
+-	$(CXX) -o $@ $^ $(LDFLAGS)
++	$(CXX) -flto=auto -o $@ $^ $(LDFLAGS)
+ 
+ $(tmpPath)/ffs/src/%.o : %
+ 	mkdir -p $(dir $@)
+diff --git a/FreeFileSync/Source/RealTimeSync/Makefile b/FreeFileSync/Source/RealTimeSync/Makefile
+index 293d5c6..e69a73f 100755
+--- a/FreeFileSync/Source/RealTimeSync/Makefile
++++ b/FreeFileSync/Source/RealTimeSync/Makefile
+@@ -70,7 +70,7 @@ all: ../../Build/Bin/$(exeName)
+ 
+ ../../Build/Bin/$(exeName): $(objFiles)
+ 	mkdir -p $(dir $@)
+-	$(CXX) -o $@ $^ $(LDFLAGS)
++	$(CXX) -flto=auto -o $@ $^ $(LDFLAGS)
+ 
+ $(tmpPath)/ffs/src/rts/%.o : %
+ 	mkdir -p $(dir $@)
+diff --git a/FreeFileSync/Source/base/cmp_filetime.h b/FreeFileSync/Source/base/cmp_filetime.h
+index e6a2acb..68e8cfa 100644
+--- a/FreeFileSync/Source/base/cmp_filetime.h
++++ b/FreeFileSync/Source/base/cmp_filetime.h
+@@ -10,28 +10,32 @@
+ namespace fff
+ {
+ inline
+-bool sameFileTime(time_t lhs, time_t rhs, /*unsigned*/ int tolerance, const std::vector<unsigned int>& ignoreTimeShiftMinutes)
++bool sameFileTime(time_t lhs, time_t rhs, unsigned int tolerance, const std::vector<unsigned int>& ignoreTimeShiftMinutes)
+ {
+-    assert(tolerance >= 0);
+-
+     if (lhs < rhs)
+         std::swap(lhs, rhs);
+ 
+-    if (rhs > std::numeric_limits<time_t>::max() - tolerance) //protect against overflow!
++    const time_t maxTol = std::numeric_limits<time_t>::max();
++    const time_t tolSec = static_cast<uint64_t>(tolerance) > static_cast<uint64_t>(maxTol)
++                              ? maxTol
++                              : static_cast<time_t>(tolerance);
++
++    if (rhs > maxTol - tolSec) //protect against overflow!
+         return true;
+ 
+-    if (lhs <= rhs + tolerance)
++    if (lhs <= rhs + tolSec)
+         return true;
+ 
+     for (const unsigned int minutes : ignoreTimeShiftMinutes)
+     {
+         assert(minutes > 0);
+-        const int shiftSec = static_cast<int>(minutes) * 60;
++        const uint64_t rawShift = static_cast<uint64_t>(minutes) * 60ULL;
++        const time_t shiftSec = rawShift > static_cast<uint64_t>(maxTol) ? maxTol : static_cast<time_t>(rawShift);
+ 
+         time_t low  = rhs;
+         time_t high = lhs;
+ 
+-        if (low <= std::numeric_limits<time_t>::max() - shiftSec) //protect against overflow!
++        if (low <= maxTol - shiftSec) //protect against overflow!
+             low += shiftSec;
+         else
+             high -= shiftSec;
+@@ -39,10 +43,10 @@ bool sameFileTime(time_t lhs, time_t rhs, /*unsigned*/ int tolerance, const std:
+         if (high < low)
+             std::swap(high, low);
+ 
+-        if (low > std::numeric_limits<time_t>::max() - tolerance) //protect against overflow!
++        if (low > maxTol - tolSec) //protect against overflow!
+             return true;
+ 
+-        if (high <= low + tolerance)
++        if (high <= low + tolSec)
+             return true;
+     }
+ 
+diff --git a/FreeFileSync/Source/base/path_filter.cpp b/FreeFileSync/Source/base/path_filter.cpp
+index ccf86ea..8080756 100644
+--- a/FreeFileSync/Source/base/path_filter.cpp
++++ b/FreeFileSync/Source/base/path_filter.cpp
+@@ -113,51 +113,60 @@ namespace
+ template <bool allowParentMatch>
+ bool matchesMask(const Zchar* path, const Zchar* const pathEnd, const Zchar* mask /*0-terminated*/)
+ {
+-    for (;; ++mask, ++path)
++    // Iterative two-pointer wildcard matching (O(N*M) worst-case, eliminates O(2^n) backtracking DoS).
++    const Zchar* starMask = nullptr;
++    const Zchar* starPath = nullptr;
++
++    for (;;)
+     {
+-        Zchar m = *mask;
+-        switch (m)
++        const Zchar m = *mask;
++        if (m == 0)
+         {
+-            case 0:
+-                if constexpr (allowParentMatch)
+-                    return path == pathEnd || *path == FILE_NAME_SEPARATOR; //"full" or parent path match
+-                else
+-                    return path == pathEnd;
+-
+-            case Zstr('?'): //should not match FILE_NAME_SEPARATOR
++            if constexpr (allowParentMatch)
++            {
+                 if (path == pathEnd || *path == FILE_NAME_SEPARATOR)
+-                    return false;
+-                break;
+-
+-            case Zstr('*'):
+-                do //advance mask to next non-* char
+-                {
+-                    m = *++mask;
+-                }
+-                while (m == Zstr('*'));
+-
+-                if (m == 0) //mask ends with '*':
+                     return true;
++            }
++            else if (path == pathEnd)
++            {
++                return true;
++            }
++            if (starMask && starPath != pathEnd)
++            {
++                ++starPath;
++                path = starPath;
++                mask = starMask;
++                continue;
++            }
++            return false;
++        }
+ 
++        if (m == Zstr('*'))
++        {
++            while (*mask == Zstr('*'))
+                 ++mask;
+-                if (m == Zstr('?')) //*? pattern
+-                {
+-                    while (path != pathEnd)
+-                        if (*path++ != FILE_NAME_SEPARATOR)
+-                            if (matchesMask<allowParentMatch>(path, pathEnd, mask))
+-                                return true;
+-                }
+-                else //*[letter or /] pattern
+-                    while (path != pathEnd)
+-                        if (*path++ == m)
+-                            if (matchesMask<allowParentMatch>(path, pathEnd, mask))
+-                                return true;
+-                return false;
++            if (*mask == 0)
++                return true;
++            starMask = mask;
++            starPath = path;
++            continue;
++        }
+ 
+-            default:
+-                if (path == pathEnd || *path != m)
+-                    return false;
++        if (path != pathEnd && (m == Zstr('?') ? (*path != FILE_NAME_SEPARATOR) : (*path == m)))
++        {
++            ++path;
++            ++mask;
++            continue;
+         }
++
++        if (starMask && starPath != pathEnd)
++        {
++            ++starPath;
++            path = starPath;
++            mask = starMask;
++            continue;
++        }
++        return false;
+     }
+ }
+ 
+diff --git a/FreeFileSync/Source/base/status_handler_impl.h b/FreeFileSync/Source/base/status_handler_impl.h
+index d8be022..aca2ba8 100644
+--- a/FreeFileSync/Source/base/status_handler_impl.h
++++ b/FreeFileSync/Source/base/status_handler_impl.h
+@@ -408,7 +408,7 @@ struct PercentStatReporter
+                         showPercent_ = true;
+                         speedTest_.clear(); //discard (probably messy) numbers
+                     }
+-            if (showPercent_)
++            if (showPercent_ && bytesExpected_ > 0)
+             {
+                 const std::optional<double> bps = speedTest_.getBytesPerSec();
+                 statReporter_.updateStatus(msgPrefix_ + formatPercent(std::min(static_cast<double>(bytesCopied_) / bytesExpected_, 1.0), //> 100% possible! see process_callback.h notes
+diff --git a/FreeFileSync/Source/ffs_paths.cpp b/FreeFileSync/Source/ffs_paths.cpp
+index 15d680e..829ac8b 100644
+--- a/FreeFileSync/Source/ffs_paths.cpp
++++ b/FreeFileSync/Source/ffs_paths.cpp
+@@ -28,10 +28,16 @@ Zstring getProcessParentFolderPath()
+             /*  no need for getSymlinkResolvedPath():
+                 => support file systems with buggy GetFinalPathNameByHandle() implementation, e.g. Dokany-based: https://freefilesync.org/forum/viewtopic.php?t=8828
+                 => we're already supporting calling FFS via symlink for launcher executable, which guarantees: */
+-            assert(getItemType(                     processPath)  != ItemType::symlink); //throw FileError
+-            assert(getItemType(*getParentFolderPath(processPath)) != ItemType::symlink); //throw FileError
+-
+-            return *getParentFolderPath(*getParentFolderPath(processPath)); //no parent folder!!? => let it crash!
++            const std::optional<Zstring> p1 = getParentFolderPath(processPath);
++            if (!p1)
++                throw FileError(_("Cannot determine process directory."), processPath);
++            assert(getItemType(processPath) != ItemType::symlink); //throw FileError
++            assert(getItemType(*p1) != ItemType::symlink); //throw FileError
++
++            const std::optional<Zstring> p2 = getParentFolderPath(*p1);
++            if (!p2)
++                throw FileError(_("Cannot determine installation directory."), *p1);
++            return *p2;
+         }
+         catch (const FileError& e)
+         {
+@@ -95,6 +101,9 @@ Zstring fff::getConfigDirPath()
+ //this function is called by RealTimeSync!!!
+ Zstring fff::getFreeFileSyncLauncherPath() //throw FileError
+ {
++#ifdef _WIN32
++    return appendPath(getInstallDirPath(), Zstr("FreeFileSync.exe"));
++#else
+     return appendPath(getInstallDirPath(), Zstr("FreeFileSync"));
+-
++#endif
+ }
+diff --git a/FreeFileSync/Source/localization.cpp b/FreeFileSync/Source/localization.cpp
+index 54738a2..56a8d75 100644
+--- a/FreeFileSync/Source/localization.cpp
++++ b/FreeFileSync/Source/localization.cpp
+@@ -141,7 +141,13 @@ std::vector<TranslationInfo> loadTranslations(const Zstring& zipPath) //throw Fi
+                                                                     L"%x", fmtPath(zipPath)),
+                                            L"%y", fmtPath(utfTo<std::wstring>(entry->GetName()))));
+ 
+-            if (std::string stream(entry->GetSize(), '\0');
++            const wxFileOffset entrySize = entry->GetSize();
++            constexpr wxFileOffset kMaxLangEntryBytes = 32 * 1024 * 1024;
++            if (entrySize < 0 || entrySize > kMaxLangEntryBytes)
++                throw FileError(replaceCpy(_("Cannot read file %x."), L"%x", fmtPath(zipPath)),
++                                L"Invalid or oversized ZIP entry: " + utfTo<std::wstring>(entry->GetName()));
++
++            if (std::string stream(static_cast<size_t>(entrySize), '\0');
+                 zipStream.ReadAll(stream.data(), stream.size()))
+             {
+                 if (entry->GetCrc() != getCrc32(stream)) //wxZip does NOT check CRC32!
+diff --git a/FreeFileSync/Source/parse_plural.h b/FreeFileSync/Source/parse_plural.h
+index e07b62b..fec662a 100644
+--- a/FreeFileSync/Source/parse_plural.h
++++ b/FreeFileSync/Source/parse_plural.h
+@@ -5,6 +5,7 @@
+ // *****************************************************************************
+ #pragma once
+ 
++#include <limits>
+ #include <zen/string_tools.h>
+ 
+ namespace plural
+@@ -25,7 +26,12 @@ class PluralForm
+ {
+ public:
+     explicit PluralForm(const std::string& stream); //throw ParsingError
+-    size_t getForm(int64_t n) const { n_ = std::abs(n) ; return static_cast<size_t>(expr_->eval()); }
++    size_t getForm(int64_t n) const
++    {
++        // Guard std::abs(INT64_MIN) signed overflow UB.
++        n_ = (n == std::numeric_limits<int64_t>::min()) ? std::numeric_limits<int64_t>::max() : (n < 0 ? -n : n);
++        return static_cast<size_t>(expr_->eval());
++    }
+ 
+ private:
+     std::shared_ptr<Expr<int64_t>> expr_;
+@@ -361,6 +367,18 @@ private:
+         return e;
+     }
+ 
++    struct SafeModulus
++    {
++        int64_t operator()(int64_t lhs, int64_t rhs) const
++        {
++            if (rhs == 0)
++                return 0;
++            if (lhs == std::numeric_limits<int64_t>::min() && rhs == -1)
++                return 0;
++            return lhs % rhs;
++        }
++    };
++
+     std::shared_ptr<Expression> parseMultiplicative()
+     {
+         std::shared_ptr<Expression> e = parsePrimary();
+@@ -375,7 +393,7 @@ private:
+                 if (literal->eval() == 0)
+                     throw ParsingError();
+ 
+-            e = makeBiExp<std::modulus<>, int64_t>(e, rhs); //throw ParsingError
++            e = makeBiExp<SafeModulus, int64_t>(e, rhs); //throw ParsingError
+         }
+         return e;
+     }
+diff --git a/FreeFileSync/Source/ui/cfg_grid.cpp b/FreeFileSync/Source/ui/cfg_grid.cpp
+index 7f2a423..1865bfa 100644
+--- a/FreeFileSync/Source/ui/cfg_grid.cpp
++++ b/FreeFileSync/Source/ui/cfg_grid.cpp
+@@ -497,7 +497,7 @@ private:
+                 case ColumnTypeCfg::lastSync:
+                 {
+                     wxDCTextColourChanger textColor2(dc);
+-                    if (syncOverdueDays_ > 0)
++                    if (!item->isLastRunCfg && item->cfgItem.lastRunStats.startTime > 0 && syncOverdueDays_ > 0)
+                         if (getDaysPast(item->cfgItem.lastRunStats.startTime) >= syncOverdueDays_)
+                             textColor2.Set(*wxRED); //text barely readable when selected, for 4.5 contrast would need to be white :(
+ 
+diff --git a/wx+/image_resources.cpp b/wx+/image_resources.cpp
+index 4afc938..dac41ba 100644
+--- a/wx+/image_resources.cpp
++++ b/wx+/image_resources.cpp
+@@ -211,7 +211,14 @@ ImageBuffer::ImageBuffer(const Zstring& zipPath) //throw FileError
+         //do NOT rely on wxConvLocal! On failure shows unhelpful popup "Cannot convert from the charset 'Unknown encoding (-1)'!"
+ 
+         while (const auto& entry = std::unique_ptr<wxZipEntry>(zipStream.GetNextEntry())) //take ownership!
+-            if (std::string stream(entry->GetSize(), '\0');
++        {
++            const wxFileOffset entrySize = entry->GetSize();
++            constexpr wxFileOffset kMaxIconEntryBytes = 32 * 1024 * 1024;
++            if (entrySize < 0 || entrySize > kMaxIconEntryBytes)
++                throw FileError(replaceCpy(_("Cannot read file %x."), L"%x", fmtPath(zipPath)),
++                                L"Invalid or oversized ZIP entry: " + utfTo<std::wstring>(entry->GetName()));
++
++            if (std::string stream(static_cast<size_t>(entrySize), '\0');
+                 zipStream.ReadAll(stream.data(), stream.size()))
+             {
+                 if (entry->GetCrc() != getCrc32(stream)) //wxZip does NOT check CRC32!
+@@ -222,6 +229,7 @@ ImageBuffer::ImageBuffer(const Zstring& zipPath) //throw FileError
+             }
+             else
+                 break; //error
++        }
+ 
+         if (zipStream.GetLastError() != wxSTREAM_EOF || !zipLog.GetMessages().empty())
+             throw FileError(replaceCpy(_("Cannot read file %x."), L"%x", fmtPath(zipPath)), utfTo<std::wstring>(zipLog.GetMessages()));
+diff --git a/zen/dir_watcher.cpp b/zen/dir_watcher.cpp
+index e5a6c7a..784528b 100644
+--- a/zen/dir_watcher.cpp
++++ b/zen/dir_watcher.cpp
+@@ -9,6 +9,7 @@
+ #include "scope_guard.h"
+ #include "file_access.h"
+ 
++    #include <cstring>
+     #include <map>
+     #include <sys/inotify.h>
+     #include <fcntl.h> //fcntl
+@@ -122,9 +123,12 @@ std::vector<DirWatcher::Change> DirWatcher::fetchChanges(const std::function<voi
+     std::vector<Change> output;
+ 
+     ssize_t bytePos = 0;
+-    while (bytePos < bytesRead)
++    while (bytePos >= 0 && static_cast<size_t>(bytesRead - bytePos) >= sizeof(inotify_event))
+     {
+         inotify_event& evt = reinterpret_cast<inotify_event&>(buf[bytePos]);
++        const size_t remaining = static_cast<size_t>(bytesRead - bytePos) - sizeof(inotify_event);
++        if (evt.len > remaining)
++            break;
+ 
+         if (evt.len != 0) //exclude case: deletion of "self", already reported by parent directory watch
+         {
+@@ -132,8 +136,8 @@ std::vector<DirWatcher::Change> DirWatcher::fetchChanges(const std::function<voi
+             if (it != pimpl_->watchedPaths.end())
+             {
+                 //Note: evt.len is NOT the size of the evt.name c-string, but the array size including all padding 0 characters!
+-                //It may be even 0 in which case evt.name must not be used!
+-                const Zstring itemPath = appendPath(it->second, evt.name);
++                const size_t nameLen = ::strnlen(evt.name, evt.len);
++                const Zstring itemPath = appendPath(it->second, std::string_view(evt.name, nameLen));
+ 
+                 if ((evt.mask & IN_CREATE) ||
+                     (evt.mask & IN_MOVED_TO))
+@@ -148,7 +152,7 @@ std::vector<DirWatcher::Change> DirWatcher::fetchChanges(const std::function<voi
+                     output.push_back({ChangeType::remove, itemPath});
+             }
+         }
+-        bytePos += sizeof(inotify_event) + evt.len;
++        bytePos += static_cast<ssize_t>(sizeof(inotify_event) + evt.len);
+     }
+ 
+     return output;
+diff --git a/zen/json.h b/zen/json.h
+index 24dd449..e841b4f 100644
+--- a/zen/json.h
++++ b/zen/json.h
+@@ -514,8 +514,12 @@ private:
+     JsonParser           (const JsonParser&) = delete;
+     JsonParser& operator=(const JsonParser&) = delete;
+ 
+-    JsonValue parseValue() //throw JsonParsingError
++    JsonValue parseValue(int depth = 0) //throw JsonParsingError
+     {
++        constexpr int kMaxJsonDepth = 256;
++        if (depth > kMaxJsonDepth)
++            throw JsonParsingError(scn_.posRow(), scn_.posCol());
++
+         if (token().type == TokenType::curlyOpen)
+         {
+             nextToken(); //throw JsonParsingError
+@@ -531,7 +535,7 @@ private:
+ 
+                     consumeToken(TokenType::colon); //throw JsonParsingError
+ 
+-                    JsonValue value = parseValue(); //throw JsonParsingError
++                    JsonValue value = parseValue(depth + 1); //throw JsonParsingError
+                     jval.objectVal.set(std::move(name), std::move(value));
+ 
+                     if (token().type != TokenType::comma)
+@@ -551,7 +555,7 @@ private:
+             if (token().type != TokenType::squareClose)
+                 for (;;)
+                 {
+-                    JsonValue value = parseValue();  //throw JsonParsingError
++                    JsonValue value = parseValue(depth + 1);  //throw JsonParsingError
+                     jval.arrayVal.emplace_back(std::move(value));
+ 
+                     if (token().type != TokenType::comma)
+diff --git a/zen/socket.h b/zen/socket.h
+index 8170da2..e5fbed5 100644
+--- a/zen/socket.h
++++ b/zen/socket.h
+@@ -5,6 +5,8 @@
+ // *****************************************************************************
+ #pragma once
+ 
++#include <algorithm>
++#include <limits>
+ #include "sys_error.h"
+ #ifdef _WIN32
+     #include <winsock2.h>
+@@ -263,12 +265,13 @@ size_t tryReadSocket(SocketType socket, void* buffer, size_t bytesToRead) //thro
+     if (bytesToRead == 0) //"read() with a count of 0 returns zero" => indistinguishable from end of file! => check!
+         throw std::logic_error(std::string(__FILE__) + '[' + numberTo<std::string>(__LINE__) + "] Contract violation!");
+ 
++    const int reqLen = static_cast<int>(std::min<size_t>(bytesToRead, static_cast<size_t>(std::numeric_limits<int>::max())));
+     int bytesReceived = 0;
+     for (;;)
+     {
+         bytesReceived = ::recv(socket,                        //_In_  SOCKET s
+                                static_cast<char*>(buffer),    //_Out_ char*  buf
+-                               static_cast<int>(bytesToRead), //_In_  int    len
++                               reqLen,                        //_In_  int    len
+                                0);                            //_In_  int    flags
+ #ifdef _WIN32
+         if (bytesReceived >= 0 || ::WSAGetLastError() != WSAEINTR)
+@@ -292,12 +295,13 @@ size_t tryWriteSocket(SocketType socket, const void* buffer, size_t bytesToWrite
+     if (bytesToWrite == 0)
+         throw std::logic_error(std::string(__FILE__) + '[' + numberTo<std::string>(__LINE__) + "] Contract violation!");
+ 
++    const int reqLen = static_cast<int>(std::min<size_t>(bytesToWrite, static_cast<size_t>(std::numeric_limits<int>::max())));
+     int bytesWritten = 0;
+     for (;;)
+     {
+         bytesWritten = ::send(socket,                           //_In_       SOCKET s
+                               static_cast<const char*>(buffer), //_In_ const char*  buf
+-                              static_cast<int>(bytesToWrite),   //_In_       int    len
++                              reqLen,                           //_In_       int    len
+                               0);                               //_In_       int    flags
+ #ifdef _WIN32
+         if (bytesWritten >= 0 || ::WSAGetLastError() != WSAEINTR)
+diff --git a/zenXml/zenxml/parser.h b/zenXml/zenxml/parser.h
+index e415359..2cda3bb 100644
+--- a/zenXml/zenxml/parser.h
++++ b/zenXml/zenxml/parser.h
+@@ -196,6 +196,8 @@ void serialize(const XmlElement& element, std::string& stream,
+         stream += ' ' + normalizeName(it->name) + "=\"" + normalizeAttribValue(it->value) + '"';
+ 
+     const auto& children = element.getChildren();
++    if (indentLevel > 256)
++        throw std::runtime_error("zenXml serialization exceeded maximum nesting depth.");
+     if (!children.empty()) //structured element
+     {
+         //no support for mixed-mode content
+@@ -308,21 +310,24 @@ public:
+ 
+     Token getNextToken() //throw XmlParsingError
+     {
+-        //skip whitespace
+-        pos_ = std::find_if_not(pos_, stream_.end(), isWhiteSpace<char>);
++        // Skip whitespace and XML comments iteratively (prevents stack overflow on long comment runs).
++        for (;;)
++        {
++            pos_ = std::find_if_not(pos_, stream_.end(), isWhiteSpace<char>);
+ 
+-        if (pos_ == stream_.end())
+-            return Token::TK_END;
++            if (pos_ == stream_.end())
++                return Token::TK_END;
+ 
+-        //skip XML comments
+-        if (startsWith(xmlCommentBegin_))
+-        {
+-            auto it = std::search(pos_ + xmlCommentBegin_.size(), stream_.end(), xmlCommentEnd_.begin(), xmlCommentEnd_.end());
+-            if (it != stream_.end())
++            if (startsWith(xmlCommentBegin_))
+             {
+-                pos_ = it + xmlCommentEnd_.size();
+-                return getNextToken(); //throw XmlParsingError
++                auto it = std::search(pos_ + xmlCommentBegin_.size(), stream_.end(), xmlCommentEnd_.begin(), xmlCommentEnd_.end());
++                if (it != stream_.end())
++                {
++                    pos_ = it + xmlCommentEnd_.size();
++                    continue;
++                }
+             }
++            break;
+         }
+ 
+         for (auto it = tokens_.begin(); it != tokens_.end(); ++it)
+@@ -484,8 +489,12 @@ private:
+     XmlParser           (const XmlParser&) = delete;
+     XmlParser& operator=(const XmlParser&) = delete;
+ 
+-    void parseChildElements(XmlElement& parent)
++    void parseChildElements(XmlElement& parent, int depth = 0)
+     {
++        constexpr int kMaxXmlDepth = 256;
++        if (depth > kMaxXmlDepth)
++            throw XmlParsingError(scn_.posRow(), scn_.posCol());
++
+         while (token().type == Token::TK_LESS)
+         {
+             nextToken(); //throw XmlParsingError
+@@ -510,7 +519,7 @@ private:
+ 
+             //no support for mixed-mode content
+             if (token().type == Token::TK_LESS) //structure-element
+-                parseChildElements(newElement);
++                parseChildElements(newElement, depth + 1);
+             else                                //value-element
+                 newElement.setValue(std::move(elementValue));
+ 

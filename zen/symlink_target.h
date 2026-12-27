@@ -67,20 +67,37 @@ SymlinkRawContent getSymlinkRawContent_impl(const Zstring& linkPath) //throw Sys
     if (!::DeviceIoControl(hLink, FSCTL_GET_REPARSE_POINT, nullptr, 0, rawBuf.data(), static_cast<DWORD>(rawBuf.size()), &bytesReturned, nullptr))
         THROW_LAST_SYS_ERROR("DeviceIoControl(FSCTL_GET_REPARSE_POINT)");
 
+    if (bytesReturned < offsetof(ReparseDataBuf, SymbolicLinkReparseBuffer))
+        throw SysError(formatSystemError("FSCTL_GET_REPARSE_POINT", L"", L"Truncated reparse point buffer."));
+
     const auto* rdb = reinterpret_cast<const ReparseDataBuf*>(rawBuf.data());
     std::wstring targetW;
     if (rdb->ReparseTag == IO_REPARSE_TAG_SYMLINK)
     {
+        constexpr size_t pathBufOffset = offsetof(ReparseDataBuf, SymbolicLinkReparseBuffer) +
+                                         offsetof(decltype(rdb->SymbolicLinkReparseBuffer), PathBuffer);
+        if (bytesReturned < pathBufOffset)
+            throw SysError(formatSystemError("FSCTL_GET_REPARSE_POINT", L"", L"Truncated symlink reparse buffer."));
         const auto& sl = rdb->SymbolicLinkReparseBuffer;
-        const USHORT off = sl.PrintNameLength ? sl.PrintNameOffset : sl.SubstituteNameOffset;
-        const USHORT len = sl.PrintNameLength ? sl.PrintNameLength : sl.SubstituteNameLength;
+        const size_t off = sl.PrintNameLength ? sl.PrintNameOffset : sl.SubstituteNameOffset;
+        const size_t len = sl.PrintNameLength ? sl.PrintNameLength : sl.SubstituteNameLength;
+        const size_t avail = bytesReturned - pathBufOffset;
+        if (off % sizeof(WCHAR) != 0 || len % sizeof(WCHAR) != 0 || off > avail || len > avail - off)
+            throw SysError(formatSystemError("FSCTL_GET_REPARSE_POINT", L"", L"Invalid symlink reparse buffer bounds."));
         targetW.assign(sl.PathBuffer + off / sizeof(WCHAR), len / sizeof(WCHAR));
     }
     else if (rdb->ReparseTag == IO_REPARSE_TAG_MOUNT_POINT)
     {
+        constexpr size_t pathBufOffset = offsetof(ReparseDataBuf, MountPointReparseBuffer) +
+                                         offsetof(decltype(rdb->MountPointReparseBuffer), PathBuffer);
+        if (bytesReturned < pathBufOffset)
+            throw SysError(formatSystemError("FSCTL_GET_REPARSE_POINT", L"", L"Truncated mount-point reparse buffer."));
         const auto& mp = rdb->MountPointReparseBuffer;
-        const USHORT off = mp.PrintNameLength ? mp.PrintNameOffset : mp.SubstituteNameOffset;
-        const USHORT len = mp.PrintNameLength ? mp.PrintNameLength : mp.SubstituteNameLength;
+        const size_t off = mp.PrintNameLength ? mp.PrintNameOffset : mp.SubstituteNameOffset;
+        const size_t len = mp.PrintNameLength ? mp.PrintNameLength : mp.SubstituteNameLength;
+        const size_t avail = bytesReturned - pathBufOffset;
+        if (off % sizeof(WCHAR) != 0 || len % sizeof(WCHAR) != 0 || off > avail || len > avail - off)
+            throw SysError(formatSystemError("FSCTL_GET_REPARSE_POINT", L"", L"Invalid mount-point reparse buffer bounds."));
         targetW.assign(mp.PathBuffer + off / sizeof(WCHAR), len / sizeof(WCHAR));
     }
     else

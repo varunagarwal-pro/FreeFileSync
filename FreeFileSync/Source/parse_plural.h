@@ -5,6 +5,7 @@
 // *****************************************************************************
 #pragma once
 
+#include <limits>
 #include <zen/string_tools.h>
 
 namespace plural
@@ -25,7 +26,12 @@ class PluralForm
 {
 public:
     explicit PluralForm(const std::string& stream); //throw ParsingError
-    size_t getForm(int64_t n) const { n_ = std::abs(n) ; return static_cast<size_t>(expr_->eval()); }
+    size_t getForm(int64_t n) const
+    {
+        // Guard std::abs(INT64_MIN) signed overflow UB.
+        n_ = (n == std::numeric_limits<int64_t>::min()) ? std::numeric_limits<int64_t>::max() : (n < 0 ? -n : n);
+        return static_cast<size_t>(expr_->eval());
+    }
 
 private:
     std::shared_ptr<Expr<int64_t>> expr_;
@@ -361,6 +367,18 @@ private:
         return e;
     }
 
+    struct SafeModulus
+    {
+        int64_t operator()(int64_t lhs, int64_t rhs) const
+        {
+            if (rhs == 0)
+                return 0;
+            if (lhs == std::numeric_limits<int64_t>::min() && rhs == -1)
+                return 0;
+            return lhs % rhs;
+        }
+    };
+
     std::shared_ptr<Expression> parseMultiplicative()
     {
         std::shared_ptr<Expression> e = parsePrimary();
@@ -375,7 +393,7 @@ private:
                 if (literal->eval() == 0)
                     throw ParsingError();
 
-            e = makeBiExp<std::modulus<>, int64_t>(e, rhs); //throw ParsingError
+            e = makeBiExp<SafeModulus, int64_t>(e, rhs); //throw ParsingError
         }
         return e;
     }

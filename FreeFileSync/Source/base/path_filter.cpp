@@ -113,51 +113,60 @@ namespace
 template <bool allowParentMatch>
 bool matchesMask(const Zchar* path, const Zchar* const pathEnd, const Zchar* mask /*0-terminated*/)
 {
-    for (;; ++mask, ++path)
+    // Iterative two-pointer wildcard matching (O(N*M) worst-case, eliminates O(2^n) backtracking DoS).
+    const Zchar* starMask = nullptr;
+    const Zchar* starPath = nullptr;
+
+    for (;;)
     {
-        Zchar m = *mask;
-        switch (m)
+        const Zchar m = *mask;
+        if (m == 0)
         {
-            case 0:
-                if constexpr (allowParentMatch)
-                    return path == pathEnd || *path == FILE_NAME_SEPARATOR; //"full" or parent path match
-                else
-                    return path == pathEnd;
-
-            case Zstr('?'): //should not match FILE_NAME_SEPARATOR
+            if constexpr (allowParentMatch)
+            {
                 if (path == pathEnd || *path == FILE_NAME_SEPARATOR)
-                    return false;
-                break;
-
-            case Zstr('*'):
-                do //advance mask to next non-* char
-                {
-                    m = *++mask;
-                }
-                while (m == Zstr('*'));
-
-                if (m == 0) //mask ends with '*':
                     return true;
-
-                ++mask;
-                if (m == Zstr('?')) //*? pattern
-                {
-                    while (path != pathEnd)
-                        if (*path++ != FILE_NAME_SEPARATOR)
-                            if (matchesMask<allowParentMatch>(path, pathEnd, mask))
-                                return true;
-                }
-                else //*[letter or /] pattern
-                    while (path != pathEnd)
-                        if (*path++ == m)
-                            if (matchesMask<allowParentMatch>(path, pathEnd, mask))
-                                return true;
-                return false;
-
-            default:
-                if (path == pathEnd || *path != m)
-                    return false;
+            }
+            else if (path == pathEnd)
+            {
+                return true;
+            }
+            if (starMask && starPath != pathEnd)
+            {
+                ++starPath;
+                path = starPath;
+                mask = starMask;
+                continue;
+            }
+            return false;
         }
+
+        if (m == Zstr('*'))
+        {
+            while (*mask == Zstr('*'))
+                ++mask;
+            if (*mask == 0)
+                return true;
+            starMask = mask;
+            starPath = path;
+            continue;
+        }
+
+        if (path != pathEnd && (m == Zstr('?') ? (*path != FILE_NAME_SEPARATOR) : (*path == m)))
+        {
+            ++path;
+            ++mask;
+            continue;
+        }
+
+        if (starMask && starPath != pathEnd)
+        {
+            ++starPath;
+            path = starPath;
+            mask = starMask;
+            continue;
+        }
+        return false;
     }
 }
 

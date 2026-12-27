@@ -68,20 +68,38 @@ std::pair<int, Zstring> zen::consoleExecute(const Zstring& cmdLine, std::optiona
         THROW_LAST_SYS_ERROR("SetHandleInformation");
     }
 
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
-    si.hStdOutput = hWritePipe;
-    si.hStdError  = hWritePipe;
-    si.wShowWindow = SW_HIDE;
+    STARTUPINFOEXW siEx{};
+    siEx.StartupInfo.cb = sizeof(siEx);
+    siEx.StartupInfo.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+    siEx.StartupInfo.hStdOutput = hWritePipe;
+    siEx.StartupInfo.hStdError  = hWritePipe;
+    siEx.StartupInfo.wShowWindow = SW_HIDE;
+
+    // Restrict inherited handles strictly to hWritePipe so parallel sync file/socket handles never leak.
+    HANDLE inheritList[1] = { hWritePipe };
+    SIZE_T attrListSize = 0;
+    ::InitializeProcThreadAttributeList(nullptr, 1, 0, &attrListSize);
+    std::vector<BYTE> attrBuf(attrListSize);
+    auto* attrList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attrBuf.data());
+    DWORD createFlags = CREATE_NO_WINDOW;
+    if (attrListSize > 0 && ::InitializeProcThreadAttributeList(attrList, 1, 0, &attrListSize))
+    {
+        if (::UpdateProcThreadAttribute(attrList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                        inheritList, sizeof(inheritList), nullptr, nullptr))
+        {
+            siEx.lpAttributeList = attrList;
+            createFlags |= EXTENDED_STARTUPINFO_PRESENT;
+        }
+    }
+    ZEN_ON_SCOPE_EXIT(if (siEx.lpAttributeList) ::DeleteProcThreadAttributeList(siEx.lpAttributeList));
 
     PROCESS_INFORMATION pi{};
-    std::wstring wCmd = L"cmd.exe /C " + ffs_win32::utf8ToWide(std::string_view(cmdLine.data(), cmdLine.size()));
+    std::wstring wCmd = L"cmd.exe /D /S /C \"" + ffs_win32::utf8ToWide(std::string_view(cmdLine.data(), cmdLine.size())) + L"\"";
     std::vector<wchar_t> cmdBuf(wCmd.begin(), wCmd.end());
     cmdBuf.push_back(L'\0');
 
     const BOOL created = ::CreateProcessW(nullptr, cmdBuf.data(), nullptr, nullptr, TRUE,
-                                          CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+                                          createFlags, nullptr, nullptr, &siEx.StartupInfo, &pi);
     ::CloseHandle(hWritePipe); // Close parent's write end so ReadFile reaches EOF when child exits
     if (!created)
         THROW_LAST_SYS_ERROR("CreateProcessW");
@@ -116,7 +134,8 @@ std::pair<int, Zstring> zen::consoleExecute(const Zstring& cmdLine, std::optiona
 
         if (timeoutMs && static_cast<int32_t>(::GetTickCount() - deadline) >= 0)
         {
-            ::TerminateProcess(pi.hProcess, 1);
+            // Match upstream detached-launch semantics: do not terminate child on SysErrorTimeOut
+            // (callers like self-restart and external app launchers pass short timeouts to let children keep running).
             throw SysErrorTimeOut(replaceCpy(_("Command %x timed out."), L"%x", fmtPath(cmdLine)));
         }
     }

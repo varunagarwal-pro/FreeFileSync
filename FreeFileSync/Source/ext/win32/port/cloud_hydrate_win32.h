@@ -30,7 +30,7 @@ inline bool hydrateCloudPlaceholderW(const std::wstring& wPath,
 
     static const PFN_CfHydratePlaceholder pCfHydrate = []() -> PFN_CfHydratePlaceholder
     {
-        HMODULE hMod = ::LoadLibraryW(L"cldapi.dll");
+        HMODULE hMod = ::LoadLibraryExW(L"cldapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
         if (!hMod)
             return nullptr;
         return reinterpret_cast<PFN_CfHydratePlaceholder>(::GetProcAddress(hMod, "CfHydratePlaceholder"));
@@ -99,12 +99,9 @@ inline bool hydrateCloudPlaceholderW(const std::wstring& wPath,
         {
             if (::CancelIoEx(hFile, &ovl) || ::GetLastError() != ERROR_NOT_FOUND)
             {
-                // Bounded wait prevents hanging forever if the cloud sync filter is wedged
-                if (::WaitForSingleObject(hEvent, 2000) == WAIT_OBJECT_0)
-                {
-                    DWORD dummy = 0;
-                    ::GetOverlappedResult(hFile, &ovl, &dummy, FALSE /*bWait*/);
-                }
+                // Must wait until the kernel releases &ovl before popping the stack frame (prevents kernel stack-UAR).
+                DWORD dummy = 0;
+                ::GetOverlappedResult(hFile, &ovl, &dummy, TRUE /*bWait*/);
             }
         }
     );

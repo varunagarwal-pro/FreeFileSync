@@ -13,27 +13,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-HOOK_FILES = {
-    "FreeFileSync/Source/Makefile",
-    "FreeFileSync/Source/RealTimeSync/Makefile",
-    "FreeFileSync/Source/application.cpp",
-    "FreeFileSync/Source/RealTimeSync/application.cpp",
-    "FreeFileSync/Source/ffs_paths.cpp",
-    "FreeFileSync/Source/afs/native.cpp",
-    "FreeFileSync/Source/base/comparison.cpp",
-    "FreeFileSync/Source/base/synchronization.cpp",
-    "FreeFileSync/Source/ui/file_view.h",
-    "FreeFileSync/Source/ui/file_view.cpp",
-    "FreeFileSync/Source/ui/file_grid.cpp",
-    "FreeFileSync/Source/ui/main_dlg.cpp",
-    "zen/build_info.h",
-    "zen/file_io.cpp",
-}
+from check_upstream_hygiene import ALLOWED_ZONE1_PATCHED_FILES, ALLOWED_ZONE4_REPLACED_RESOURCES
 
-RESOURCE_OVERLAYS = {
-    "FreeFileSync/Build/Resources/Icons.zip",
-    "FreeFileSync/Build/Resources/Gtk3Styles.css",
-}
+HOOK_FILES = set(ALLOWED_ZONE1_PATCHED_FILES)
+RESOURCE_OVERLAYS = set(ALLOWED_ZONE4_REPLACED_RESOURCES)
 
 
 def run_git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:

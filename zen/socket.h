@@ -5,6 +5,8 @@
 // *****************************************************************************
 #pragma once
 
+#include <algorithm>
+#include <limits>
 #include "sys_error.h"
 #ifdef _WIN32
     #include <winsock2.h>
@@ -263,12 +265,13 @@ size_t tryReadSocket(SocketType socket, void* buffer, size_t bytesToRead) //thro
     if (bytesToRead == 0) //"read() with a count of 0 returns zero" => indistinguishable from end of file! => check!
         throw std::logic_error(std::string(__FILE__) + '[' + numberTo<std::string>(__LINE__) + "] Contract violation!");
 
+    const int reqLen = static_cast<int>(std::min<size_t>(bytesToRead, static_cast<size_t>(std::numeric_limits<int>::max())));
     int bytesReceived = 0;
     for (;;)
     {
         bytesReceived = ::recv(socket,                        //_In_  SOCKET s
                                static_cast<char*>(buffer),    //_Out_ char*  buf
-                               static_cast<int>(bytesToRead), //_In_  int    len
+                               reqLen,                        //_In_  int    len
                                0);                            //_In_  int    flags
 #ifdef _WIN32
         if (bytesReceived >= 0 || ::WSAGetLastError() != WSAEINTR)
@@ -292,12 +295,13 @@ size_t tryWriteSocket(SocketType socket, const void* buffer, size_t bytesToWrite
     if (bytesToWrite == 0)
         throw std::logic_error(std::string(__FILE__) + '[' + numberTo<std::string>(__LINE__) + "] Contract violation!");
 
+    const int reqLen = static_cast<int>(std::min<size_t>(bytesToWrite, static_cast<size_t>(std::numeric_limits<int>::max())));
     int bytesWritten = 0;
     for (;;)
     {
         bytesWritten = ::send(socket,                           //_In_       SOCKET s
                               static_cast<const char*>(buffer), //_In_ const char*  buf
-                              static_cast<int>(bytesToWrite),   //_In_       int    len
+                              reqLen,                           //_In_       int    len
                               0);                               //_In_       int    flags
 #ifdef _WIN32
         if (bytesWritten >= 0 || ::WSAGetLastError() != WSAEINTR)

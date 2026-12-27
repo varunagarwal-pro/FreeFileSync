@@ -31,6 +31,7 @@
 #ifdef _WIN32
     #include <winsock2.h>
     #include <objbase.h>
+    #include "ext/win32/vss_snapshot.h"
 #else
     #include <gtk/gtk.h>
 #endif
@@ -271,6 +272,9 @@ int Application::OnExit()
         localizationCleanup();
         imageResourcesCleanup();
         teardownAfs(); //bad_alloc possible when compressing large GDrive metadata stream
+#ifdef _WIN32
+        ext::win32::VssSnapshotManager::instance().releaseAllSnapshots();
+#endif
         colorThemeCleanup();
         return wxApp::OnExit();
 
@@ -732,7 +736,9 @@ void Application::runBatchMode(const FfsBatchConfig& batchCfg, const Zstring& cf
     }
 
     std::string startTimeStr = utfTo<std::string>(formatTime(Zstr("%Y-%m-%dT%H:%M:%S%z"), getLocalTime(std::chrono::system_clock::to_time_t(r.summary.startTime))));
-    syncStats.objectVal.set("startTime", std::move(startTimeStr.insert(startTimeStr.size() - 2, ":"))); //ISO 8601 date/time with offset e.g. 2001-08-23T14:55:02+02:00
+    if (startTimeStr.size() >= 2)
+        startTimeStr.insert(startTimeStr.size() - 2, ":"); //ISO 8601 date/time with offset e.g. 2001-08-23T14:55:02+02:00
+    syncStats.objectVal.set("startTime", std::move(startTimeStr));
 
     syncStats.objectVal.set("totalTimeSec", std::chrono::duration_cast<std::chrono::seconds>(r.summary.totalTime).count());
 

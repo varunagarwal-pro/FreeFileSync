@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -20,7 +21,9 @@ namespace ext::github_updater
 {
 constexpr const char* kReleasesLatestUrl  = "https://github.com/varunagarwal-pro/FreeFileSync/releases/latest";
 constexpr const char* kReleasesApiUrl     = "https://api.github.com/repos/varunagarwal-pro/FreeFileSync/releases/latest";
-constexpr const char* kAllowedUrlPrefix   = "https://github.com/varunagarwal-pro/FreeFileSync/";
+constexpr const char* kAllowedUrlPrefix   = "https://github.com/varunagarwal-pro/FreeFileSync/releases/";
+constexpr size_t      kMaxResponseBytes   = 1024 * 1024; // 1 MiB cap on GitHub Releases JSON
+constexpr size_t      kMaxReleaseNotesLen = 8192;
 
 struct ReleaseInfo
 {
@@ -119,6 +122,8 @@ inline bool decodeJsonString(std::string_view json, size_t& i, std::string& out)
                     {
                         return false; // unexpected lone low surrogate
                     }
+                    if (cp == 0)
+                        return false; // reject embedded NUL
                     appendUtf8(cp, out);
                     break;
                 }
@@ -128,7 +133,11 @@ inline bool decodeJsonString(std::string_view json, size_t& i, std::string& out)
             }
         }
         else
+        {
+            if (c == '\0')
+                return false;
             out.push_back(c);
+        }
     }
     return false;
 }
@@ -137,6 +146,14 @@ inline void skipWhitespace(std::string_view json, size_t& i)
 {
     while (i < json.size() && (json[i] == ' ' || json[i] == '\t' || json[i] == '\r' || json[i] == '\n'))
         ++i;
+}
+
+inline bool isJsonValueDelimiter(std::string_view json, size_t pos) noexcept
+{
+    if (pos >= json.size())
+        return true;
+    const char c = json[pos];
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == ',' || c == '}' || c == ']';
 }
 
 // Extracts a top-level string property from a JSON object (ignores nested objects/arrays and string values).
@@ -154,6 +171,8 @@ inline std::optional<std::string> extractJsonString(std::string_view json, std::
         }
         else if (c == '}' || c == ']')
         {
+            if (depth == 0)
+                return std::nullopt;
             --depth;
             ++i;
         }
@@ -191,7 +210,7 @@ inline std::optional<std::string> extractJsonString(std::string_view json, std::
     return std::nullopt;
 }
 
-inline bool extractJsonBool(std::string_view json, std::string_view targetKey, bool defaultVal = false)
+inline std::optional<bool> extractJsonBool(std::string_view json, std::string_view targetKey)
 {
     int depth = 0;
     size_t i = 0;
@@ -199,12 +218,18 @@ inline bool extractJsonBool(std::string_view json, std::string_view targetKey, b
     {
         const char c = json[i];
         if (c == '{' || c == '[') { ++depth; ++i; }
-        else if (c == '}' || c == ']') { --depth; ++i; }
+        else if (c == '}' || c == ']')
+        {
+            if (depth == 0)
+                return std::nullopt;
+            --depth;
+            ++i;
+        }
         else if (c == '"')
         {
             std::string str;
             if (!decodeJsonString(json, i, str))
-                return defaultVal;
+                return std::nullopt;
             if (depth == 1)
             {
                 skipWhitespace(json, i);
@@ -214,9 +239,12 @@ inline bool extractJsonBool(std::string_view json, std::string_view targetKey, b
                     skipWhitespace(json, i);
                     if (str == targetKey)
                     {
-                        if (json.substr(i).starts_with("true"))  return true;
-                        if (json.substr(i).starts_with("false")) return false;
-                        return defaultVal;
+                        const std::string_view rest = json.substr(i);
+                        if (rest.starts_with("true") && isJsonValueDelimiter(json, i + 4))
+                            return true;
+                        if (rest.starts_with("false") && isJsonValueDelimiter(json, i + 5))
+                            return false;
+                        return std::nullopt;
                     }
                 }
             }
@@ -224,12 +252,41 @@ inline bool extractJsonBool(std::string_view json, std::string_view targetKey, b
         else
             ++i;
     }
-    return defaultVal;
+    return std::nullopt;
 }
 
 inline bool isAllowedReleaseUrl(std::string_view url)
 {
-    return url.starts_with(kAllowedUrlPrefix);
+    if (!url.starts_with(kAllowedUrlPrefix))
+        return false;
+    if (url.find("..") != std::string_view::npos)
+        return false;
+    for (unsigned char c : url)
+        if (c <= 0x20 || c == 0x7F || c == '\\')
+            return false;
+    return true;
+}
+
+inline std::wstring sanitizeReleaseNotes(const std::string& utf8Body)
+{
+    const std::wstring raw = zen::utfTo<std::wstring>(utf8Body);
+    std::wstring clean;
+    clean.reserve(std::min(raw.size(), kMaxReleaseNotesLen));
+    for (wchar_t ch : raw)
+    {
+        if (clean.size() >= kMaxReleaseNotesLen)
+        {
+            clean.append(L"\n...");
+            break;
+        }
+        const uint32_t cp = static_cast<uint32_t>(ch);
+        // Strip ASCII control chars (keep \n and \t) and Unicode bidi override/isolate controls
+        if ((cp < 0x20 && cp != '\n' && cp != '\t') || cp == 0x7F ||
+            (cp >= 0x202A && cp <= 0x202E) || (cp >= 0x2066 && cp <= 0x2069))
+            continue;
+        clean.push_back(ch);
+    }
+    return clean;
 }
 
 inline std::string normalizeVersionTag(std::string_view tag, char sep)
@@ -291,14 +348,36 @@ inline std::wstring getCachedReleaseNotes()
     return L"See full release notes on GitHub:\n" + zen::utfTo<std::wstring>(std::string(kReleasesLatestUrl));
 }
 
-inline std::string fetchLatestVersion(const Zstring& userAgent, char versionSep) //throw zen::SysError
+inline std::string fetchLatestVersion(const Zstring& userAgent,
+                                       char versionSep,
+                                       const Zstring& caCertFilePath) //throw zen::SysError
 {
-    const std::string json = zen::sendHttpGet(
-        zen::utfTo<Zstring>(std::string(kReleasesApiUrl)),
-        userAgent,
-        Zstring() /*caCertFilePath*/).readAll(nullptr /*notifyUnbufferedIO*/); //throw SysError
+    if (caCertFilePath.empty())
+        throw zen::SysError(L"Missing CA certificate bundle for TLS-verified update check.");
 
-    if (detail::extractJsonBool(json, "prerelease", false))
+    std::string json;
+    {
+        auto resp = zen::sendHttpGet(
+            zen::utfTo<Zstring>(std::string(kReleasesApiUrl)),
+            userAgent,
+            caCertFilePath); //throw SysError
+        const size_t blockSize = resp.getBlockSize();
+        std::string chunk(blockSize > 0 ? blockSize : 65536, '\0');
+        for (;;)
+        {
+            const size_t n = resp.tryRead(chunk.data(), chunk.size(), nullptr /*notifyUnbufferedIO*/);
+            if (n == 0)
+                break;
+            if (json.size() + n > kMaxResponseBytes)
+                throw zen::SysError(L"GitHub Releases response exceeded maximum allowed size.");
+            json.append(chunk.data(), n);
+        }
+    }
+
+    const auto prereleaseOpt = detail::extractJsonBool(json, "prerelease");
+    if (!prereleaseOpt.has_value())
+        throw zen::SysError(L"GitHub Releases response did not contain a valid \"prerelease\" field.");
+    if (*prereleaseOpt)
         throw zen::SysError(L"Ignoring GitHub prerelease entry.");
 
     const auto tagOpt = detail::extractJsonString(json, "tag_name");
@@ -315,7 +394,7 @@ inline std::string fetchLatestVersion(const Zstring& userAgent, char versionSep)
     ReleaseInfo info;
     info.version = version;
     if (const auto bodyOpt = detail::extractJsonString(json, "body"))
-        info.releaseNotes = zen::utfTo<std::wstring>(*bodyOpt);
+        info.releaseNotes = detail::sanitizeReleaseNotes(*bodyOpt);
     if (const auto urlOpt = detail::extractJsonString(json, "html_url");
         urlOpt && detail::isAllowedReleaseUrl(*urlOpt))
     {

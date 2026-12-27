@@ -18,30 +18,18 @@ using namespace zen;
 
 Zstring zen::escapeCommandArg(const Zstring& arg)
 {
+    // POSIX single-quoting safely neutralizes every shell metacharacter including \n, \r, \t, $, `, ", !, [], {}, ?.
     Zstring output;
-    bool addQuotes = false;
-
+    output.reserve(arg.size() + 2);
+    output.push_back('\'');
     for (const char c : arg)
     {
-        switch (c)
-        {
-            case '"':  //
-            case '\\': //must be escaped - no matter if string is double-quoted or not
-            case '`':  //
-            case '$':  //
-                output += '\\';
-                break;
-
-            default:
-                if (contains(" '&*()|;<>#~", c)) //must *either* be escaped or protected by double-quotes, never both!
-                    addQuotes = true;
-                break;
-        }
-        output += c;
+        if (c == '\'')
+            output.append("'\\''");
+        else
+            output.push_back(c);
     }
-
-    if (addQuotes)
-        return '"' + output + '"'; //caveat: single-quotes not working on macOS if string contains escaped chars! no such issue on Linux
+    output.push_back('\'');
     return output;
 }
 
@@ -262,14 +250,10 @@ void zen::openWithDefaultApp(const Zstring& itemPath) //throw FileError
 {
     try
     {
-        std::optional<int> timeoutMs;
-        const Zstring cmdTemplate = "xdg-open %x"; //*might* block!
-        timeoutMs = 0; //e.g. on Lubuntu if Firefox is started and not already running => no need for time out! https://freefilesync.org/forum/viewtopic.php?t=8260
-        const Zstring cmdLine = replaceCpy(cmdTemplate, Zstr("%x"), escapeCommandArg(itemPath));
-
-        if (const auto& [exitCode, output] = consoleExecute(cmdLine, timeoutMs); //throw SysError, SysErrorTimeOut
+        // Invoke xdg-open directly without /bin/sh -c to eliminate shell metacharacter injection.
+        if (const auto& [exitCode, output] = processExecuteImpl("xdg-open", {itemPath}, 0 /*timeoutMs*/); //throw SysError, SysErrorTimeOut
             exitCode != 0)
-            throw SysError(formatSystemError(utfTo<std::string>(cmdTemplate),
+            throw SysError(formatSystemError("xdg-open",
                                              replaceCpy(_("Exit code %x"), L"%x", numberTo<std::wstring>(exitCode)), utfTo<std::wstring>(output)));
     }
     catch (SysErrorTimeOut&) {} //child process not failed yet => probably fine :>

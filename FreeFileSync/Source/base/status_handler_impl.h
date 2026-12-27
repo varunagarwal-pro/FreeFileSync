@@ -408,7 +408,7 @@ struct PercentStatReporter
                         showPercent_ = true;
                         speedTest_.clear(); //discard (probably messy) numbers
                     }
-            if (showPercent_)
+            if (showPercent_ && bytesExpected_ > 0)
             {
                 const std::optional<double> bps = speedTest_.getBytesPerSec();
                 statReporter_.updateStatus(msgPrefix_ + formatPercent(std::min(static_cast<double>(bytesCopied_) / bytesExpected_, 1.0), //> 100% possible! see process_callback.h notes

@@ -141,7 +141,13 @@ std::vector<TranslationInfo> loadTranslations(const Zstring& zipPath) //throw Fi
                                                                     L"%x", fmtPath(zipPath)),
                                            L"%y", fmtPath(utfTo<std::wstring>(entry->GetName()))));
 
-            if (std::string stream(entry->GetSize(), '\0');
+            const wxFileOffset entrySize = entry->GetSize();
+            constexpr wxFileOffset kMaxLangEntryBytes = 32 * 1024 * 1024;
+            if (entrySize < 0 || entrySize > kMaxLangEntryBytes)
+                throw FileError(replaceCpy(_("Cannot read file %x."), L"%x", fmtPath(zipPath)),
+                                L"Invalid or oversized ZIP entry: " + utfTo<std::wstring>(entry->GetName()));
+
+            if (std::string stream(static_cast<size_t>(entrySize), '\0');
                 zipStream.ReadAll(stream.data(), stream.size()))
             {
                 if (entry->GetCrc() != getCrc32(stream)) //wxZip does NOT check CRC32!

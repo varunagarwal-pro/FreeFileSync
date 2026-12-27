@@ -1199,6 +1199,9 @@ std::vector<SftpItem> getDirContentFlat(const SftpLogin& login, const AfsPath& d
 
         if (sftpItemName == "." || sftpItemName == "..") //check needed for SFTP, too!
             continue;
+        if (sftpItemName.empty() || sftpItemName.find_first_of(std::string_view("/\\\0", 3)) != std::string_view::npos)
+            throw FileError(replaceCpy(_("Cannot read directory %x."), L"%x", fmtPath(getSftpDisplayPath(login, dirPath))),
+                            L"Rejected unsafe remote entry name containing path separators or NUL.");
 
         const Zstring& itemName = utfTo<Zstring>(sftpItemName);
         const AfsPath itemPath(appendPath(dirPath.value, itemName));

@@ -2,6 +2,7 @@
 // * FreeFileSync Modern Portable Fork - Native Win32 file_io implementation   *
 // * Zone-3 Sovereign Extension (CreateFileW, Long Paths, VSS Locked Fallback) *
 // *****************************************************************************
+#include <limits>
 #include <zen/file_io.h>
 #include "win32_common.h"
 #include "../vss_snapshot.h"
@@ -58,10 +59,10 @@ void FileBase::close()
         throw FileError(replaceCpy(_("Cannot write file %x."), L"%x", fmtPath(filePath_)),
                         L"Contract error: close() called more than once.");
 
-    const BOOL ok = ::CloseHandle(static_cast<HANDLE>(hFile_));
-    if (!ok)
-        THROW_LAST_FILE_ERROR(replaceCpy(_("Cannot write file %x."), L"%x", fmtPath(filePath_)), "CloseHandle");
+    const HANDLE raw = static_cast<HANDLE>(hFile_);
     hFile_ = invalidFileHandle;
+    if (!::CloseHandle(raw))
+        THROW_LAST_FILE_ERROR(replaceCpy(_("Cannot write file %x."), L"%x", fmtPath(filePath_)), "CloseHandle");
 }
 
 //-----------------------------------------------------------------------------------------------
@@ -211,7 +212,9 @@ FileOutputPlain::~FileOutputPlain()
 {
     if (getHandle() != invalidFileHandle)
     {
-        ::CloseHandle(static_cast<HANDLE>(getHandle()));
+        const HANDLE raw = static_cast<HANDLE>(getHandle());
+        resetHandle();
+        ::CloseHandle(raw);
         const std::wstring wPath = ffs_win32::toAlwaysExtendedWin32Path(getFilePath());
         ::DeleteFileW(wPath.c_str());
     }
@@ -219,16 +222,18 @@ FileOutputPlain::~FileOutputPlain()
 
 void FileOutputPlain::reserveSpace(uint64_t expectedSize)
 {
-    if (expectedSize == 0)
+    if (expectedSize == 0 || expectedSize > static_cast<uint64_t>(std::numeric_limits<LONGLONG>::max()))
         return;
 
     LARGE_INTEGER li{};
     li.QuadPart = static_cast<LONGLONG>(expectedSize);
     if (::SetFilePointerEx(static_cast<HANDLE>(getHandle()), li, nullptr, FILE_BEGIN))
     {
-        ::SetEndOfFile(static_cast<HANDLE>(getHandle()));
+        if (!::SetEndOfFile(static_cast<HANDLE>(getHandle())))
+            THROW_LAST_FILE_ERROR(replaceCpy(_("Cannot write file %x."), L"%x", fmtPath(getFilePath())), "SetEndOfFile");
         LARGE_INTEGER zero{};
-        ::SetFilePointerEx(static_cast<HANDLE>(getHandle()), zero, nullptr, FILE_BEGIN);
+        if (!::SetFilePointerEx(static_cast<HANDLE>(getHandle()), zero, nullptr, FILE_BEGIN))
+            THROW_LAST_FILE_ERROR(replaceCpy(_("Cannot write file %x."), L"%x", fmtPath(getFilePath())), "SetFilePointerEx");
     }
 }
 

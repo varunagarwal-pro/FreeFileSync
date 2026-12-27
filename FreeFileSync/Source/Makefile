@@ -31,6 +31,11 @@ LDFLAGS  += $(shell pkg-config --libs libidn2)
 CXXFLAGS += $(shell pkg-config --cflags libssh2)
 LDFLAGS  += $(shell pkg-config --libs libssh2)
 
+CXXFLAGS += $(shell pkg-config --cflags zlib)
+LDFLAGS  += $(shell pkg-config --libs zlib)
+
+CXXFLAGS += -DMAX_SFTP_READ_SIZE=30000 -DMAX_SFTP_OUTGOING_SIZE=30000
+
 CXXFLAGS += $(shell pkg-config --cflags gtk+-3.0)
 #treat as system headers so that warnings are hidden:
 CXXFLAGS += -isystem/usr/include/gtk-3.0
@@ -139,7 +144,7 @@ all: ../Build/Bin/$(exeName)
 
 ../Build/Bin/$(exeName): $(objFiles)
 	mkdir -p $(dir $@)
-	$(CXX) -o $@ $^ $(LDFLAGS)
+	$(CXX) -flto=auto -o $@ $^ $(LDFLAGS)
 
 $(tmpPath)/ffs/src/%.o : %
 	mkdir -p $(dir $@)

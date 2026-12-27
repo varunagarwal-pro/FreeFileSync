@@ -463,23 +463,21 @@ GdriveAccessInfo gdriveExchangeAuthCode(const GdriveAuthCode& authCode, int time
 
 GdriveAccessInfo gdriveAuthorizeAccess(const std::string& gdriveLoginHint, const std::function<void()>& updateGui /*throw X*/, int timeoutSec) //throw SysError, X
 {
-    //spin up a web server to wait for the HTTP GET after Google authentication
+    // Bind strictly to loopback (never 0.0.0.0/::) to avoid exposing the OAuth callback endpoint to the LAN.
     const addrinfo hints
     {
-        .ai_flags =
-            AI_ADDRCONFIG | //no such issue on Linux: https://bugs.chromium.org/p/chromium/issues/detail?id=5234
-            AI_PASSIVE, //the returned socket addresses will be suitable for bind(2)ing a socket that will accept(2) connections.
-        .ai_family   = AF_UNSPEC, //don't care if AF_INET or AF_INET6
-        .ai_socktype = SOCK_STREAM, //we *do* care about this one!
+        .ai_flags    = AI_NUMERICHOST,
+        .ai_family   = AF_INET,
+        .ai_socktype = SOCK_STREAM,
     };
     addrinfo* servinfo = nullptr;
     ZEN_ON_SCOPE_EXIT(if (servinfo) ::freeaddrinfo(servinfo));
 
     //ServiceName == "0": open the next best free port
-    const int rcGai = ::getaddrinfo(nullptr,    //_In_opt_ PCSTR            pNodeName
-                                    "0",        //_In_opt_ PCSTR            pServiceName
-                                    &hints,     //_In_opt_ const ADDRINFOA* pHints
-                                    &servinfo); //_Outptr_ PADDRINFOA*      ppResult
+    const int rcGai = ::getaddrinfo("127.0.0.1",
+                                    "0",
+                                    &hints,
+                                    &servinfo);
     if (rcGai != 0)
         THROW_LAST_SYS_ERROR_GAI(rcGai);
     if (!servinfo)
@@ -614,6 +612,20 @@ GdriveAccessInfo gdriveAuthorizeAccess(const std::string& gdriveLoginHint, const
 #endif
         if (clientSocket == invalidSocket)
             THROW_LAST_SYS_ERROR_WSA("accept");
+        ZEN_ON_SCOPE_EXIT(closeSocket(clientSocket));
+
+        // Guard against slowloris/stalled loopback connections.
+        {
+#ifdef _WIN32
+            const DWORD rcvTimeoutMs = 5000;
+            ::setsockopt(clientSocket, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&rcvTimeoutMs), sizeof(rcvTimeoutMs));
+            ::setsockopt(clientSocket, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&rcvTimeoutMs), sizeof(rcvTimeoutMs));
+#else
+            const timeval tv{.tv_sec = 5, .tv_usec = 0};
+            ::setsockopt(clientSocket, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+            ::setsockopt(clientSocket, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+#endif
+        }
 
         //receive first line of HTTP request
         std::string reqLine;
@@ -651,10 +663,34 @@ GdriveAccessInfo gdriveAuthorizeAccess(const std::string& gdriveLoginHint, const
 
         std::variant<std::monostate, GdriveAccessInfo, SysError> authResult;
 
+        auto escapeHtml = [](std::string_view raw)
+        {
+            std::string out;
+            out.reserve(raw.size());
+            for (const char c : raw)
+                switch (c)
+                {
+                    case '&':  out.append("&amp;");  break;
+                    case '<':  out.append("&lt;");   break;
+                    case '>':  out.append("&gt;");   break;
+                    case '"':  out.append("&quot;"); break;
+                    case '\'': out.append("&#39;");  break;
+                    default:   out.push_back(c);     break;
+                }
+            return out;
+        };
+
         //send HTTP response; https://www.w3.org/Protocols/HTTP/1.0/spec.html#Request-Line
         std::string httpResponse;
         if (code.empty() && error.empty()) //parsing error or unrelated HTTP request
-            httpResponse = "HTTP/1.0 400 Bad Request" "\r\n" "\r\n" "400 Bad Request\n" + reqLine;
+        {
+            const std::string body = "400 Bad Request\n" + reqLine;
+            httpResponse = "HTTP/1.0 400 Bad Request\r\n"
+                           "Content-Type: text/plain; charset=utf-8\r\n"
+                           "X-Content-Type-Options: nosniff\r\n"
+                           "Content-Length: " + numberTo<std::string>(strSize(body)) + "\r\n"
+                           "\r\n" + body;
+        }
         else
         {
             std::string htmlMsg = R"(<!DOCTYPE html>
@@ -691,17 +727,18 @@ GdriveAccessInfo gdriveAuthorizeAccess(const std::string& gdriveLoginHint, const
                 //do as many login-related tasks as possible while we have the browser as an error output device!
                 //see AFS::connectNetworkFolder() => errors will be lost after time out in dir_exist_async.h!
                 authResult = gdriveExchangeAuthCode({code, redirectUrl, codeChallenge}, timeoutSec); //throw SysError
-                replace(htmlMsg, "TITLE_PLACEHOLDER",   utfTo<std::string>(_("Authentication completed.")));
-                replace(htmlMsg, "MESSAGE_PLACEHOLDER", utfTo<std::string>(_("You may close this page now and continue with FreeFileSync.")));
+                replace(htmlMsg, "TITLE_PLACEHOLDER",   escapeHtml(utfTo<std::string>(_("Authentication completed."))));
+                replace(htmlMsg, "MESSAGE_PLACEHOLDER", escapeHtml(utfTo<std::string>(_("You may close this page now and continue with FreeFileSync."))));
             }
             catch (const SysError& e)
             {
                 authResult = e;
-                replace(htmlMsg, "TITLE_PLACEHOLDER",   utfTo<std::string>(_("Authentication failed.")));
-                replace(htmlMsg, "MESSAGE_PLACEHOLDER", utfTo<std::string>(replaceCpy(_("Unable to connect to %x."), L"%x", L"Google Drive") + L"\n\n" + e.toString()));
+                replace(htmlMsg, "TITLE_PLACEHOLDER",   escapeHtml(utfTo<std::string>(_("Authentication failed."))));
+                replace(htmlMsg, "MESSAGE_PLACEHOLDER", escapeHtml(utfTo<std::string>(replaceCpy(_("Unable to connect to %x."), L"%x", L"Google Drive") + L"\n\n" + e.toString())));
             }
-            httpResponse = "HTTP/1.0 200 OK"         "\r\n"
-                           "Content-Type: text/html" "\r\n"
+            httpResponse = "HTTP/1.0 200 OK\r\n"
+                           "Content-Type: text/html; charset=utf-8\r\n"
+                           "X-Content-Type-Options: nosniff\r\n"
                            "Content-Length: " + numberTo<std::string>(strSize(htmlMsg)) + "\r\n"
                            "\r\n" + htmlMsg;
         }
@@ -976,6 +1013,9 @@ GdriveItemDetails extractItemDetails(const JsonValue& jvalue) //throw SysError
 
     if (!itemName || itemName->empty() || !mimeType || !modifiedTime)
         throw SysError(formatGdriveErrorRaw(serializeJson(jvalue)));
+    if (*itemName == "." || *itemName == ".." ||
+        itemName->find_first_of(std::string_view("/\\\0", 3)) != std::string_view::npos)
+        throw SysError(L"Rejected unsafe Google Drive entry name containing path separators or NUL.");
 
     const GdriveItemType type = *mimeType == gdriveFolderMimeType   ? GdriveItemType::folder :
                                 *mimeType == gdriveShortcutMimeType ? GdriveItemType::shortcut :

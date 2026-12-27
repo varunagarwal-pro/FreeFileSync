@@ -196,6 +196,8 @@ void serialize(const XmlElement& element, std::string& stream,
         stream += ' ' + normalizeName(it->name) + "=\"" + normalizeAttribValue(it->value) + '"';
 
     const auto& children = element.getChildren();
+    if (indentLevel > 256)
+        throw std::runtime_error("zenXml serialization exceeded maximum nesting depth.");
     if (!children.empty()) //structured element
     {
         //no support for mixed-mode content
@@ -308,21 +310,24 @@ public:
 
     Token getNextToken() //throw XmlParsingError
     {
-        //skip whitespace
-        pos_ = std::find_if_not(pos_, stream_.end(), isWhiteSpace<char>);
-
-        if (pos_ == stream_.end())
-            return Token::TK_END;
-
-        //skip XML comments
-        if (startsWith(xmlCommentBegin_))
+        // Skip whitespace and XML comments iteratively (prevents stack overflow on long comment runs).
+        for (;;)
         {
-            auto it = std::search(pos_ + xmlCommentBegin_.size(), stream_.end(), xmlCommentEnd_.begin(), xmlCommentEnd_.end());
-            if (it != stream_.end())
+            pos_ = std::find_if_not(pos_, stream_.end(), isWhiteSpace<char>);
+
+            if (pos_ == stream_.end())
+                return Token::TK_END;
+
+            if (startsWith(xmlCommentBegin_))
             {
-                pos_ = it + xmlCommentEnd_.size();
-                return getNextToken(); //throw XmlParsingError
+                auto it = std::search(pos_ + xmlCommentBegin_.size(), stream_.end(), xmlCommentEnd_.begin(), xmlCommentEnd_.end());
+                if (it != stream_.end())
+                {
+                    pos_ = it + xmlCommentEnd_.size();
+                    continue;
+                }
             }
+            break;
         }
 
         for (auto it = tokens_.begin(); it != tokens_.end(); ++it)
@@ -484,8 +489,12 @@ private:
     XmlParser           (const XmlParser&) = delete;
     XmlParser& operator=(const XmlParser&) = delete;
 
-    void parseChildElements(XmlElement& parent)
+    void parseChildElements(XmlElement& parent, int depth = 0)
     {
+        constexpr int kMaxXmlDepth = 256;
+        if (depth > kMaxXmlDepth)
+            throw XmlParsingError(scn_.posRow(), scn_.posCol());
+
         while (token().type == Token::TK_LESS)
         {
             nextToken(); //throw XmlParsingError
@@ -510,7 +519,7 @@ private:
 
             //no support for mixed-mode content
             if (token().type == Token::TK_LESS) //structure-element
-                parseChildElements(newElement);
+                parseChildElements(newElement, depth + 1);
             else                                //value-element
                 newElement.setValue(std::move(elementValue));
 

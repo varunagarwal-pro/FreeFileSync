@@ -1,0 +1,398 @@
+diff --git a/FreeFileSync/Source/RealTimeSync/application.cpp b/FreeFileSync/Source/RealTimeSync/application.cpp
+index 199c44d..28458b1 100644
+--- a/FreeFileSync/Source/RealTimeSync/application.cpp
++++ b/FreeFileSync/Source/RealTimeSync/application.cpp
+@@ -157,16 +157,36 @@ bool Application::OnInit()
+     SetAppName(L"RealTimeSync"); //if not set, defaults to executable name
+ 
+ 
++#include <csignal>
++
++namespace
++{
++volatile std::sig_atomic_t g_rtsSigTermRequested = 0;
++
++void rtsSigTermHandler(int) noexcept
++{
++    // Async-signal-safe only: never allocate, do XML/file I/O, or touch wxWidgets from a signal handler.
++    g_rtsSigTermRequested = 1;
++}
++} // namespace
++
+     auto onSystemShutdown = [](int /*unused*/ = 0)
+     {
+-        onSystemShutdownRunTasks(); //Linux/macOs: allocating memory during SIGTERM callback entails small deadlock risk
+-
+-        //it's futile to try and clean up while the process is in full swing (CRASH!) => just terminate!
++        onSystemShutdownRunTasks();
+         terminateProcess(static_cast<int>(FfsExitCode::cancelled));
+     };
+     Bind(wxEVT_QUERY_END_SESSION, [onSystemShutdown](wxCloseEvent& event) { onSystemShutdown(); }); //can veto
+     Bind(wxEVT_END_SESSION,       [onSystemShutdown](wxCloseEvent& event) { onSystemShutdown(); }); //can *not* veto
+-    if (auto /*sighandler_t n.a. on macOS*/ oldHandler = ::signal(SIGTERM, onSystemShutdown);//"graceful" exit requested, unlike SIGKILL
++    Bind(wxEVT_IDLE, [onSystemShutdown](wxIdleEvent& event)
++    {
++        if (g_rtsSigTermRequested)
++        {
++            g_rtsSigTermRequested = 0;
++            onSystemShutdown();
++        }
++        event.Skip();
++    });
++    if (auto /*sighandler_t n.a. on macOS*/ oldHandler = ::signal(SIGTERM, rtsSigTermHandler); //"graceful" exit requested, unlike SIGKILL
+         oldHandler == SIG_ERR)
+         logExtraError(_("Error during process initialization.") + L"\n\n" + formatSystemError("signal(SIGTERM)", getLastError()));
+     else assert(!oldHandler);
+diff --git a/FreeFileSync/Source/afs/abstract.cpp b/FreeFileSync/Source/afs/abstract.cpp
+index 7307f05..8db8966 100644
+--- a/FreeFileSync/Source/afs/abstract.cpp
++++ b/FreeFileSync/Source/afs/abstract.cpp
+@@ -21,7 +21,18 @@ AfsPath fff::sanitizeDeviceRelativePath(Zstring relPath)
+     if constexpr (FILE_NAME_SEPARATOR != Zstr('/' )) replace(relPath, Zstr('/'),  FILE_NAME_SEPARATOR);
+     if constexpr (FILE_NAME_SEPARATOR != Zstr('\\')) replace(relPath, Zstr('\\'), FILE_NAME_SEPARATOR);
+     trim(relPath, TrimSide::both, [](Zchar c) { return c == FILE_NAME_SEPARATOR; });
+-    return AfsPath(relPath);
++
++    // Reject path-traversal segments ("..") from untrusted/remote paths.
++    Zstring safe;
++    for (const ZstringView part : splitCpy<ZstringView>(relPath, FILE_NAME_SEPARATOR, SplitOnEmpty::skip))
++    {
++        if (part == Zstr(".") || part == Zstr(".."))
++            continue;
++        if (!safe.empty())
++            safe += FILE_NAME_SEPARATOR;
++        safe.append(part.data(), part.size());
++    }
++    return AfsPath(safe);
+ }
+ 
+ 
+@@ -200,7 +211,9 @@ AFS::FileCopyResult AFS::copyFileTransactional(const AbstractPath& sourcePath, c
+         while (tmpName.size() > 200) //BUT don't trim short names! we want early failure on filename-related issues
+             tmpName = getUnicodeSubstring<Zstring>(tmpName, 0 /*uniPosFirst*/, unicodeLength(tmpName) / 2 /*uniPosLast*/); //consider UTF encoding when cutting in the middle! (e.g. for macOS)
+ 
+-        const Zstring& shortGuid = printNumber<Zstring>(Zstr("%04x"), static_cast<unsigned int>(getCrc16(generateGUID())));
++        const std::string guid = generateGUID();
++        const Zstring shortGuid = printNumber<Zstring>(Zstr("%08x"), static_cast<unsigned int>(getCrc32(guid))) +
++                                  printNumber<Zstring>(Zstr("%04x"), static_cast<unsigned int>(getCrc16(guid)));
+ 
+         const AbstractPath targetPathTmp = appendRelPath(*parentPath, tmpName + Zstr('-') + //don't use '~': some FTP servers *silently* replace it with '_'!
+                                                          shortGuid + TEMP_FILE_ENDING);
+@@ -208,13 +221,21 @@ AFS::FileCopyResult AFS::copyFileTransactional(const AbstractPath& sourcePath, c
+ 
+         const FileCopyResult result = copyFilePlain(targetPathTmp); //throw FileError, ErrorFileLocked
+ 
+-        //transactional behavior: ensure cleanup; not needed before copyFilePlain() which is already transactional
+-        ZEN_ON_SCOPE_FAIL( try { removeFilePlain(targetPathTmp); }
+-                               catch (const FileError& e) { logExtraError(e.toString()); });
++        //transactional behavior: ensure cleanup ONLY if the original target has not already been deleted!
++        bool targetDeleted = false;
++        ZEN_ON_SCOPE_FAIL(
++            if (!targetDeleted)
++            {
++                try { removeFilePlain(targetPathTmp); }
++                catch (const FileError& e) { logExtraError(e.toString()); }
++            });
+ 
+         //have target file deleted (after read access on source and target has been confirmed) => allow for almost transactional overwrite
+         if (onDeleteTargetFile)
++        {
+             onDeleteTargetFile(); //throw X
++            targetDeleted = true;
++        }
+ 
+         //already existing: undefined behavior! (e.g. fail/overwrite)
+         moveAndRenameItem(targetPathTmp, targetPath); //throw FileError, (ErrorMoveUnsupported)
+diff --git a/FreeFileSync/Source/application.cpp b/FreeFileSync/Source/application.cpp
+index b50e2b0..0dc9673 100644
+--- a/FreeFileSync/Source/application.cpp
++++ b/FreeFileSync/Source/application.cpp
+@@ -31,6 +31,7 @@
+ #ifdef _WIN32
+     #include <winsock2.h>
+     #include <objbase.h>
++    #include "ext/win32/vss_snapshot.h"
+ #else
+     #include <gtk/gtk.h>
+ #endif
+@@ -271,6 +272,9 @@ int Application::OnExit()
+         localizationCleanup();
+         imageResourcesCleanup();
+         teardownAfs(); //bad_alloc possible when compressing large GDrive metadata stream
++#ifdef _WIN32
++        ext::win32::VssSnapshotManager::instance().releaseAllSnapshots();
++#endif
+         colorThemeCleanup();
+         return wxApp::OnExit();
+ 
+@@ -732,7 +736,9 @@ void Application::runBatchMode(const FfsBatchConfig& batchCfg, const Zstring& cf
+     }
+ 
+     std::string startTimeStr = utfTo<std::string>(formatTime(Zstr("%Y-%m-%dT%H:%M:%S%z"), getLocalTime(std::chrono::system_clock::to_time_t(r.summary.startTime))));
+-    syncStats.objectVal.set("startTime", std::move(startTimeStr.insert(startTimeStr.size() - 2, ":"))); //ISO 8601 date/time with offset e.g. 2001-08-23T14:55:02+02:00
++    if (startTimeStr.size() >= 2)
++        startTimeStr.insert(startTimeStr.size() - 2, ":"); //ISO 8601 date/time with offset e.g. 2001-08-23T14:55:02+02:00
++    syncStats.objectVal.set("startTime", std::move(startTimeStr));
+ 
+     syncStats.objectVal.set("totalTimeSec", std::chrono::duration_cast<std::chrono::seconds>(r.summary.totalTime).count());
+ 
+diff --git a/FreeFileSync/Source/base/algorithm.cpp b/FreeFileSync/Source/base/algorithm.cpp
+index 05da565..3135062 100644
+--- a/FreeFileSync/Source/base/algorithm.cpp
++++ b/FreeFileSync/Source/base/algorithm.cpp
+@@ -988,7 +988,7 @@ private:
+                 //exclude all files dirs in subfolders => incompatible with STRATEGY_OR!
+                 auto onFsItem = [](FileSystemObject& fsObj) { fsObj.setActive(false); };
+                 visitFSObjectRecursively(static_cast<ContainerObject&>(folder), onFsItem, onFsItem, onFsItem);
+-                return;
++                continue;
+             }
+ 
+             recurse(folder);
+@@ -1336,7 +1336,8 @@ void copyToAlternateFolderFrom(const std::vector<const FileSystemObject*>& rowsT
+ 
+                 copyItem(targetPath, [&](const std::function<void()>& deleteTargetItem) //throw FileError
+                 {
+-                    deleteTargetItem(); //throw FileError
++                    if (deleteTargetItem)
++                        deleteTargetItem(); //throw FileError
+                     AFS::copySymlink(sourcePath, targetPath, false /*copyFilePermissions*/); //throw FileError
+                 });
+                 statReporter.reportDelta(1, 0);
+diff --git a/FreeFileSync/Source/base/db_file.cpp b/FreeFileSync/Source/base/db_file.cpp
+index 5b2337e..650519e 100644
+--- a/FreeFileSync/Source/base/db_file.cpp
++++ b/FreeFileSync/Source/base/db_file.cpp
+@@ -1073,9 +1073,9 @@ void fff::saveLastSynchronousState(const BaseFolderPair& baseFolder, bool transa
+                 {
+                     //rename temp file (almost) transactionally: without write access, file creation would have failed
+                     AFS::removeFileIfExists(ctx.itemPath);            //throw FileError
+-                    AFS::moveAndRenameItem(*dbPathTmp, ctx.itemPath); //throw FileError, (ErrorMoveUnsupported)
+-
+-                    dbPathTmp = std::nullopt; //basically a "ScopeGuard::dismiss()"
++                    const AbstractPath savedTmp = *dbPathTmp;
++                    dbPathTmp = std::nullopt; //do NOT delete tmp if move fails after original DB was removed!
++                    AFS::moveAndRenameItem(savedTmp, ctx.itemPath);   //throw FileError, (ErrorMoveUnsupported)
+                 }, ctx.acb);
+             });
+     }
+diff --git a/FreeFileSync/Source/base/db_file.h b/FreeFileSync/Source/base/db_file.h
+index b845384..4c7cb21 100644
+--- a/FreeFileSync/Source/base/db_file.h
++++ b/FreeFileSync/Source/base/db_file.h
+@@ -64,13 +64,13 @@ struct InSyncFolder
+ 
+     void addFile(const Zstring& fileName, const InSyncDescrFile& descrL, const InSyncDescrFile& descrR, CompareVariant cmpVar, uint64_t fileSize)
+     {
+-            files.emplace(fileName, InSyncFile {descrL, descrR, cmpVar, fileSize});
++        [[maybe_unused]] const auto [it, inserted] = files.emplace(fileName, InSyncFile {descrL, descrR, cmpVar, fileSize});
+         assert(inserted);
+     }
+ 
+     void addSymlink(const Zstring& linkName, const InSyncDescrLink& descrL, const InSyncDescrLink& descrR, CompareVariant cmpVar)
+     {
+-            symlinks.emplace(linkName, InSyncSymlink {descrL, descrR, cmpVar});
++        [[maybe_unused]] const auto [it, inserted] = symlinks.emplace(linkName, InSyncSymlink {descrL, descrR, cmpVar});
+         assert(inserted);
+     }
+ };
+diff --git a/FreeFileSync/Source/base/dir_lock.cpp b/FreeFileSync/Source/base/dir_lock.cpp
+index 1a03ab7..b0f7ea9 100644
+--- a/FreeFileSync/Source/base/dir_lock.cpp
++++ b/FreeFileSync/Source/base/dir_lock.cpp
+@@ -339,7 +339,7 @@ DEFINE_NEW_FILE_ERROR(ErrorFileNotExisting)
+ uint64_t getLockFileSize(const Zstring& filePath) //throw FileError, ErrorFileNotExisting
+ {
+ #ifdef _WIN32
+-    const std::wstring wPath = utfTo<std::wstring>(filePath);
++    const std::wstring wPath = ffs_win32::toAlwaysExtendedWin32Path(filePath);
+     WIN32_FILE_ATTRIBUTE_DATA fad{};
+     if (::GetFileAttributesExW(wPath.c_str(), GetFileExInfoStandard, &fad))
+     {
+@@ -426,15 +426,19 @@ void waitOnDirLock(const Zstring& lockFilePath, const DirLockCallback& notifySta
+                 catch (const SysError& e) { throw FileError(replaceCpy(_("Cannot delete file %x."), L"%x", fmtPath(lockFilePath)), e.toString()); }
+             }();
+ 
+-            DirLock guardDeletion(*getParentFolderPath(lockFilePath), lockFileName, notifyStatus, cbInterval); //throw FileError
++            const std::optional<Zstring> lockParent = getParentFolderPath(lockFilePath);
++            if (!lockParent)
++                throw FileError(replaceCpy(_("Cannot delete file %x."), L"%x", fmtPath(lockFilePath)), L"Lock file path has no parent directory.");
++
++            DirLock guardDeletion(*lockParent, lockFileName, notifyStatus, cbInterval); //throw FileError
+ 
+             //now that the lock is in place check existence again: meanwhile another process may have deleted and created a new lock!
+             std::string currentLockId;
+             try { currentLockId = retrieveLockId(lockFilePath); /*throw FileError*/ }
+             catch (FileError&) {}
+ 
+-            if (currentLockId != originalLockId)
+-                return; //another process has placed a new lock, leave scope: the wait for the old lock is technically over...
++            if (originalLockId.empty() || currentLockId != originalLockId)
++                return; //do not delete an unreadable/newly-created lock whose identity cannot be verified
+ 
+             try
+             {
+diff --git a/FreeFileSync/Source/base/versioning.cpp b/FreeFileSync/Source/base/versioning.cpp
+index 05dc6be..60091cf 100644
+--- a/FreeFileSync/Source/base/versioning.cpp
++++ b/FreeFileSync/Source/base/versioning.cpp
+@@ -197,6 +197,7 @@ void FileVersioner::checkPathConflict(const AbstractPath& itemPath, const Zstrin
+ 
+ void FileVersioner::revisionFile(const FileDescriptor& fileDescr, const Zstring& relativePath, const IoCallback& notifyUnbufferedIO /*throw X*/) const //throw FileError, X
+ {
++    std::lock_guard<std::mutex> lock(mutex_);
+     checkPathConflict(fileDescr.path, relativePath); //throw FileError
+ 
+     if (const std::optional<AFS::ItemType> type = AFS::getItemTypeIfExists(fileDescr.path)) //throw FileError
+@@ -240,6 +241,7 @@ void FileVersioner::revisionFileImpl(const FileDescriptor& fileDescr, const Zstr
+ 
+ void FileVersioner::revisionSymlink(const AbstractPath& linkPath, const Zstring& relativePath) const //throw FileError
+ {
++    std::lock_guard<std::mutex> lock(mutex_);
+     checkPathConflict(linkPath, relativePath); //throw FileError
+ 
+     if (AFS::itemExists(linkPath)) //throw FileError
+@@ -266,6 +268,7 @@ void FileVersioner::revisionFolder(const AbstractPath& folderPath, const Zstring
+                                    const std::function<void(const std::wstring& displayPathFrom, const std::wstring& displayPathTo)>& onBeforeFolderMove /*throw X*/,
+                                    const IoCallback& notifyUnbufferedIO /*throw X*/) const
+ {
++    std::lock_guard<std::mutex> lock(mutex_);
+     checkPathConflict(folderPath, relativePath); //throw FileError
+ 
+     //no error situation if directory is not existing! manual deletion relies on it!
+diff --git a/FreeFileSync/Source/base/versioning.h b/FreeFileSync/Source/base/versioning.h
+index 48d5f84..3d30a04 100644
+--- a/FreeFileSync/Source/base/versioning.h
++++ b/FreeFileSync/Source/base/versioning.h
+@@ -6,6 +6,7 @@
+ #pragma once
+ 
+ #include <functional>
++#include <mutex>
+ #include <zen/time.h>
+ #include <zen/file_error.h>
+ #include "structures.h"
+@@ -79,6 +80,7 @@ private:
+ 
+     AbstractPath generateVersionedPath(const Zstring& relativePath) const;
+ 
++    mutable std::mutex mutex_; // Guards concurrent revision* calls when syncThreads > 1
+     const AbstractPath versioningFolderPath_;
+     const VersioningStyle versioningStyle_;
+     const time_t syncStartTime_;
+diff --git a/FreeFileSync/Source/ui/file_view.cpp b/FreeFileSync/Source/ui/file_view.cpp
+index 93e4abf..34cd56c 100644
+--- a/FreeFileSync/Source/ui/file_view.cpp
++++ b/FreeFileSync/Source/ui/file_view.cpp
+@@ -467,23 +467,7 @@ std::vector<FileSystemObject*> FileView::getAllFileRef(const std::vector<size_t>
+     for (size_t pos : rows)
+         if (pos < viewSize)
+             if (const std::shared_ptr<FileSystemObject> fsObj = viewRef_[pos].objRef.lock())
+-            {
+-                // For a collapsed folder header whose own FolderPair row was filtered out,
+-                // target the FolderPair itself so checking/unchecking applies to all nested
+-                // subfolders and files recursively.
+-                if (hasCollapsedGroups())
+-                {
+-                    FolderPair* folderObj = dynamic_cast<FolderPair*>(fsObj.get());
+-                    if (!folderObj)
+-                        folderObj = dynamic_cast<FolderPair*>(&fsObj->parent());
+-                    if (folderObj && isGroupCollapsed(folderObj))
+-                    {
+-                        output.push_back(folderObj);
+-                        continue;
+-                    }
+-                }
+                 output.push_back(fsObj.get());
+-            }
+ 
+     return output;
+ }
+@@ -520,6 +504,7 @@ void FileView::removeInvalidRows()
+     std::erase_if(sortedRef_, [&](const std::weak_ptr<FileSystemObject>& objRef) { return objRef.expired(); });
+ 
+     filteredRef_           .clear();
++    collapsedGroups_       .clear();
+     collapsedSummaries_    .clear();
+     viewRef_               .clear();
+     groupDetails_          .clear();
+@@ -938,6 +923,7 @@ struct LessSyncDirection
+ void FileView::sortView(ColumnTypeRim type, ItemPathFormat pathFmt, bool onLeft, bool ascending)
+ {
+     filteredRef_           .clear();
++    collapsedGroups_       .clear();
+     collapsedSummaries_    .clear();
+     viewRef_               .clear();
+     groupDetails_          .clear();
+@@ -998,6 +984,7 @@ void FileView::sortView(ColumnTypeRim type, ItemPathFormat pathFmt, bool onLeft,
+ void FileView::sortView(ColumnTypeCenter type, bool ascending)
+ {
+     filteredRef_           .clear();
++    collapsedGroups_       .clear();
+     collapsedSummaries_    .clear();
+     viewRef_               .clear();
+     groupDetails_          .clear();
+diff --git a/FreeFileSync/Source/ui/main_dlg.cpp b/FreeFileSync/Source/ui/main_dlg.cpp
+index 4adb8b3..87f007b 100644
+--- a/FreeFileSync/Source/ui/main_dlg.cpp
++++ b/FreeFileSync/Source/ui/main_dlg.cpp
+@@ -862,7 +862,16 @@ MainDialog::MainDialog(const FfsGuiConfig& guiCfg, const std::vector<Zstring>& c
+ #endif
+             const wxFileName rtsPath(exePath.GetPath(), rtsName);
+             if (rtsPath.FileExists())
+-                wxExecute(wxT(""") + rtsPath.GetFullPath() + wxT("""), wxEXEC_ASYNC);
++            {
++                const wxString rtsFull = rtsPath.GetFullPath();
++#ifdef _WIN32
++                const wchar_t* const argv[] = { rtsFull.wc_str(), nullptr };
++#else
++                const wxScopedCharBuffer rtsUtf8 = rtsFull.utf8_str();
++                const char* const argv[] = { rtsUtf8.data(), nullptr };
++#endif
++                wxExecute(argv, wxEXEC_ASYNC);
++            }
+             else
+                 wxExecute(rtsName, wxEXEC_ASYNC);
+         });
+@@ -6343,7 +6352,7 @@ void MainDialog::onMenuOptions(wxCommandEvent& event)
+                 try
+                 {
+                     //run async, but give consoleExecute() some "time to fail"
+-                    const auto& [exitCode, output] = consoleExecute(ffsLaunchPath, 100 /*timeoutMs*/); //throw SysError, SysErrorTimeOut
++                    const auto& [exitCode, output] = consoleExecute(escapeCommandArg(ffsLaunchPath), 100 /*timeoutMs*/); //throw SysError, SysErrorTimeOut
+                     if (exitCode != 0)
+                         throw SysError(formatSystemError("", replaceCpy(_("Exit code %x"), L"%x", numberTo<std::wstring>(exitCode)), utfTo<std::wstring>(output)));
+                 }
+diff --git a/FreeFileSync/Source/ui/small_dlgs.cpp b/FreeFileSync/Source/ui/small_dlgs.cpp
+index 12c49ff..f9a143a 100644
+--- a/FreeFileSync/Source/ui/small_dlgs.cpp
++++ b/FreeFileSync/Source/ui/small_dlgs.cpp
+@@ -28,6 +28,7 @@
+ #include "folder_selector.h"
+ #include "abstract_folder_picker.h"
+ #include "../afs/concrete.h"
++#include "../ext/ui_modernizer.h"
+ #include "../afs/gdrive.h"
+ #include "../afs/ftp.h"
+ #include "../afs/sftp.h"
+@@ -71,7 +72,7 @@ AboutDlg::AboutDlg(wxWindow* parent) : AboutDlgGenerated(parent)
+ 
+     assert(m_buttonClose->GetId() == wxID_OK); //we cannot use wxID_CLOSE else ESC key won't work: yet another wxWidgets bug??
+ 
+-    const bool darkAppearance = wxSystemSettings::GetAppearance().IsDark(); //not "dark mode" necessarily!
++    const bool darkAppearance = ext::ui_modernizer::isDarkTheme();
+ 
+     setImage(*m_bitmapLogo,     loadImage(darkAppearance ? "ffs-header-dark" : "ffs-header-light"));
+     setImage(*m_bitmapLogoLeft, loadImage(darkAppearance ? "ffs-logo-dark"   : "ffs-logo-light"));
+diff --git a/zen/file_io.h b/zen/file_io.h
+index bf7228e..e47f561 100644
+--- a/zen/file_io.h
++++ b/zen/file_io.h
+@@ -60,6 +60,7 @@ protected:
+     ~FileBase();
+ 
+     void setStatBuffered(const StatType& fileInfo) { statBuf_ = fileInfo; }
++    void resetHandle() noexcept { hFile_ = invalidFileHandle; }
+ 
+ private:
+     FileBase           (const FileBase&) = delete;

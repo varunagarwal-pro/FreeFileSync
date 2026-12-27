@@ -127,10 +127,11 @@ inline timespec fileTimeToTimespec(const FILETIME& ft)
     ULARGE_INTEGER uli{};
     uli.LowPart  = ft.dwLowDateTime;
     uli.HighPart = ft.dwHighDateTime;
-    const int64_t ticks = static_cast<int64_t>(uli.QuadPart);
-    const int64_t sec   = (ticks / TICKS_PER_SEC) - WIN_EPOCH_DIFF_SEC;
-    const int64_t rem   = ticks % TICKS_PER_SEC;
-    return {.tv_sec = static_cast<time_t>(sec), .tv_nsec = static_cast<long>(rem * 100LL)};
+    const uint64_t ticks = uli.QuadPart;
+    const uint64_t secU  = ticks / static_cast<uint64_t>(TICKS_PER_SEC);
+    const uint64_t remU  = ticks % static_cast<uint64_t>(TICKS_PER_SEC);
+    const int64_t  sec   = static_cast<int64_t>(secU) - WIN_EPOCH_DIFF_SEC;
+    return {.tv_sec = static_cast<time_t>(sec), .tv_nsec = static_cast<long>(remU * 100ULL)};
 }
 
 inline time_t fileTimeToTimeT(const FILETIME& ft)

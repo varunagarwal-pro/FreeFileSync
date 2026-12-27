@@ -28,10 +28,16 @@ Zstring getProcessParentFolderPath()
             /*  no need for getSymlinkResolvedPath():
                 => support file systems with buggy GetFinalPathNameByHandle() implementation, e.g. Dokany-based: https://freefilesync.org/forum/viewtopic.php?t=8828
                 => we're already supporting calling FFS via symlink for launcher executable, which guarantees: */
-            assert(getItemType(                     processPath)  != ItemType::symlink); //throw FileError
-            assert(getItemType(*getParentFolderPath(processPath)) != ItemType::symlink); //throw FileError
+            const std::optional<Zstring> p1 = getParentFolderPath(processPath);
+            if (!p1)
+                throw FileError(_("Cannot determine process directory."), processPath);
+            assert(getItemType(processPath) != ItemType::symlink); //throw FileError
+            assert(getItemType(*p1) != ItemType::symlink); //throw FileError
 
-            return *getParentFolderPath(*getParentFolderPath(processPath)); //no parent folder!!? => let it crash!
+            const std::optional<Zstring> p2 = getParentFolderPath(*p1);
+            if (!p2)
+                throw FileError(_("Cannot determine installation directory."), *p1);
+            return *p2;
         }
         catch (const FileError& e)
         {
@@ -95,6 +101,9 @@ Zstring fff::getConfigDirPath()
 //this function is called by RealTimeSync!!!
 Zstring fff::getFreeFileSyncLauncherPath() //throw FileError
 {
+#ifdef _WIN32
+    return appendPath(getInstallDirPath(), Zstr("FreeFileSync.exe"));
+#else
     return appendPath(getInstallDirPath(), Zstr("FreeFileSync"));
-
+#endif
 }

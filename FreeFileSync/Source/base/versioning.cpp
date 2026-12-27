@@ -197,6 +197,7 @@ void FileVersioner::checkPathConflict(const AbstractPath& itemPath, const Zstrin
 
 void FileVersioner::revisionFile(const FileDescriptor& fileDescr, const Zstring& relativePath, const IoCallback& notifyUnbufferedIO /*throw X*/) const //throw FileError, X
 {
+    std::lock_guard<std::mutex> lock(mutex_);
     checkPathConflict(fileDescr.path, relativePath); //throw FileError
 
     if (const std::optional<AFS::ItemType> type = AFS::getItemTypeIfExists(fileDescr.path)) //throw FileError
@@ -240,6 +241,7 @@ void FileVersioner::revisionFileImpl(const FileDescriptor& fileDescr, const Zstr
 
 void FileVersioner::revisionSymlink(const AbstractPath& linkPath, const Zstring& relativePath) const //throw FileError
 {
+    std::lock_guard<std::mutex> lock(mutex_);
     checkPathConflict(linkPath, relativePath); //throw FileError
 
     if (AFS::itemExists(linkPath)) //throw FileError
@@ -266,6 +268,7 @@ void FileVersioner::revisionFolder(const AbstractPath& folderPath, const Zstring
                                    const std::function<void(const std::wstring& displayPathFrom, const std::wstring& displayPathTo)>& onBeforeFolderMove /*throw X*/,
                                    const IoCallback& notifyUnbufferedIO /*throw X*/) const
 {
+    std::lock_guard<std::mutex> lock(mutex_);
     checkPathConflict(folderPath, relativePath); //throw FileError
 
     //no error situation if directory is not existing! manual deletion relies on it!

@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   hygiene:
     name: Verify 4-Zone Boundaries & Patch Replay

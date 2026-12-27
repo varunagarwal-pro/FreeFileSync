@@ -28,6 +28,7 @@
 #include "folder_selector.h"
 #include "abstract_folder_picker.h"
 #include "../afs/concrete.h"
+#include "../ext/ui_modernizer.h"
 #include "../afs/gdrive.h"
 #include "../afs/ftp.h"
 #include "../afs/sftp.h"
@@ -71,7 +72,7 @@ AboutDlg::AboutDlg(wxWindow* parent) : AboutDlgGenerated(parent)
 
     assert(m_buttonClose->GetId() == wxID_OK); //we cannot use wxID_CLOSE else ESC key won't work: yet another wxWidgets bug??
 
-    const bool darkAppearance = wxSystemSettings::GetAppearance().IsDark(); //not "dark mode" necessarily!
+    const bool darkAppearance = ext::ui_modernizer::isDarkTheme();
 
     setImage(*m_bitmapLogo,     loadImage(darkAppearance ? "ffs-header-dark" : "ffs-header-light"));
     setImage(*m_bitmapLogoLeft, loadImage(darkAppearance ? "ffs-logo-dark"   : "ffs-logo-light"));

@@ -240,6 +240,24 @@ std::optional<std::wstring> ext::win32::VssSnapshotManager::resolveShadowPath(co
             volumeCache_.erase(it);
     }
 
+    // Serialize snapshot creation per volume root so N parallel workers hitting locked files
+    // on the same drive create exactly one snapshot instead of racing N WMI Create calls.
+    std::shared_ptr<std::mutex> createLk;
+    {
+        std::lock_guard lk(mtx_);
+        auto& slot = volumeCreateMtx_[root];
+        if (!slot)
+            slot = std::make_shared<std::mutex>();
+        createLk = slot;
+    }
+
+    std::lock_guard volGuard(*createLk);
+    {
+        std::lock_guard lk(mtx_);
+        if (auto it = volumeCache_.find(root); it != volumeCache_.end())
+            return it->second.deviceObject + relWithSlash;
+    }
+
     // Run slow COM/WMI snapshot creation OUTSIDE mtx_ so other volumes are never blocked
     auto created = createVolumeSnapshot(root);
     if (!created)

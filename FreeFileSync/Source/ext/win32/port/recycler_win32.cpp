@@ -81,30 +81,19 @@ void zen::moveToRecycleBin(const Zstring& itemPath)
                         formatSystemError("GetFileAttributesW", ec));
     }
 
-    // Prefer modern COM IFileOperation (supports long paths & Win10/11 Recycle Bin)
+    // Prefer modern COM IFileOperation (supports long paths & Win10/11 Recycle Bin with FOFX_RECYCLEONDELETE).
+    // Never fall back to SHFileOperationW after IFileOperation fails, because legacy SHFileOperationW
+    // can silently PERMANENTLY DELETE files that lack or exceed the Recycle Bin quota.
     HRESULT hr = E_FAIL;
     if (tryMoveViaIFileOperation(ffs_win32::stripExtendedPrefix(wPath), hr))
         return;
 
-    // Fallback to SHFileOperationW if COM is unavailable in a restricted context
-    std::wstring cleanPath = ffs_win32::stripExtendedPrefix(std::move(wPath));
-    cleanPath.push_back(L'\0');
-    cleanPath.push_back(L'\0');
+    if (hr == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED) ||
+        hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) ||
+        hr == HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED))
+        throw RecycleBinUnavailable(replaceCpy(_("The recycle bin is not available for %x."), L"%x", fmtPath(itemPath)),
+                                    formatSystemError("IFileOperation", static_cast<ErrorCode>(hr)));
 
-    SHFILEOPSTRUCTW fileOp{};
-    fileOp.wFunc  = FO_DELETE;
-    fileOp.pFrom  = cleanPath.c_str();
-    fileOp.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT;
-
-    const int rv = ::SHFileOperationW(&fileOp);
-    if (rv != 0 || fileOp.fAnyOperationsAborted)
-    {
-        if (rv == 0x78 /*DE_ACCESSDENIEDSRC*/ || rv == 0x7C /*DE_INVALIDFILES*/ ||
-            rv == ERROR_NOT_SUPPORTED || hr == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED))
-            throw RecycleBinUnavailable(replaceCpy(_("The recycle bin is not available for %x."), L"%x", fmtPath(itemPath)),
-                                        formatSystemError("IFileOperation/SHFileOperationW", static_cast<ErrorCode>(rv)));
-
-        throw FileError(replaceCpy(_("Cannot move file %x to the recycle bin."), L"%x", fmtPath(itemPath)),
-                        formatSystemError("IFileOperation/SHFileOperationW", static_cast<ErrorCode>(rv)));
-    }
+    throw FileError(replaceCpy(_("Cannot move file %x to the recycle bin."), L"%x", fmtPath(itemPath)),
+                    formatSystemError("IFileOperation", static_cast<ErrorCode>(hr)));
 }

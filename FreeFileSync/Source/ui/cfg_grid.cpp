@@ -497,7 +497,7 @@ private:
                 case ColumnTypeCfg::lastSync:
                 {
                     wxDCTextColourChanger textColor2(dc);
-                    if (syncOverdueDays_ > 0)
+                    if (!item->isLastRunCfg && item->cfgItem.lastRunStats.startTime > 0 && syncOverdueDays_ > 0)
                         if (getDaysPast(item->cfgItem.lastRunStats.startTime) >= syncOverdueDays_)
                             textColor2.Set(*wxRED); //text barely readable when selected, for 4.5 contrast would need to be white :(
 

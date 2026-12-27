@@ -117,14 +117,22 @@ uint64_t zen::getFileSize(const Zstring& filePath)
 
 Zstring zen::getTempFolderPath()
 {
-    wchar_t buf[MAX_PATH + 1] = {};
-    const DWORD len = ::GetTempPathW(MAX_PATH + 1, buf);
-    if (len == 0)
-        THROW_LAST_FILE_ERROR(_("Cannot determine temporary folder path."), "GetTempPathW");
-    std::wstring w(buf, len);
-    while (w.size() > 3 && w.back() == L'\\')
-        w.pop_back();
-    return ffs_win32::wideToZstring(w);
+    std::wstring buf(MAX_PATH + 1, L'\0');
+    for (;;)
+    {
+        const DWORD len = ::GetTempPathW(static_cast<DWORD>(buf.size()), buf.data());
+        if (len == 0)
+            THROW_LAST_FILE_ERROR(_("Cannot determine temporary folder path."), "GetTempPathW");
+        if (len < buf.size())
+        {
+            buf.resize(len);
+            break;
+        }
+        buf.resize(static_cast<size_t>(len) + 1);
+    }
+    while (buf.size() > 3 && buf.back() == L'\\')
+        buf.pop_back();
+    return ffs_win32::wideToZstring(buf);
 }
 
 void zen::removeFilePlain(const Zstring& filePath)
@@ -372,6 +380,10 @@ FileCopyResult zen::copyNewFile(const Zstring& sourceFile, const Zstring& target
     const uint64_t bytesCopied = unbufferedStreamCopy(
         impl::makeTryRead(fileIn, notifyUnbufferedIO), fileIn.getBlockSize(),
         impl::makeTryWrite(fileOut, nullptr), fileOut.getBlockSize());
+
+    if (srcStat.st_size >= 0 && bytesCopied != static_cast<uint64_t>(srcStat.st_size))
+        throw FileError(replaceCpy(_("Cannot read file %x."), L"%x", fmtPath(sourceFile)),
+                        L"Copied byte count does not match source file size.");
 
     const FileIndex targetIdx = fileOut.getStatBuffered().st_ino;
     fileOut.close();

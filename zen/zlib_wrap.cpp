@@ -8,6 +8,8 @@
 //Windows:     use the SAME zlib version that wxWidgets is linking against! //C:\Data\Projects\wxWidgets\Source\src\zlib\zlib.h
 //Linux/macOS: use zlib system header for wxWidgets, libcurl (HTTP), libssh2 (SFTP)
 //             => don't compile wxWidgets with: --with-zlib=builtin
+#include <cstdint>
+#include <limits>
 #include <zlib.h>
 #include "scope_guard.h"
 #include "serialize.h"
@@ -37,15 +39,35 @@ std::wstring getZlibErrorLiteral(int sc)
 }
 
 
+constexpr uint64_t ZLIB_MAX_DECOMPRESS_BYTES = 256ULL * 1024 * 1024; // 256 MiB cap against OOM bombs
+
+void writeLe64(char* dst, uint64_t val) noexcept
+{
+    for (int i = 0; i < 8; ++i)
+        dst[i] = static_cast<char>((val >> (8 * i)) & 0xFFU);
+}
+
+uint64_t readLe64(const char* src) noexcept
+{
+    uint64_t val = 0;
+    for (int i = 0; i < 8; ++i)
+        val |= static_cast<uint64_t>(static_cast<unsigned char>(src[i])) << (8 * i);
+    return val;
+}
+
 size_t zlib_compressBound(size_t len)
 {
+    if (len > std::numeric_limits<uLong>::max())
+        throw SysError(L"zlib error: input length exceeds uLong limit");
     return ::compressBound(static_cast<uLong>(len)); //upper limit for buffer size, larger than input size!!!
 }
 
 
 size_t zlib_compress(const void* src, size_t srcLen, void* trg, size_t trgLen, int level) //throw SysError
 {
-    uLongf bufSize = static_cast<uLong>(trgLen);
+    if (srcLen > std::numeric_limits<uLong>::max() || trgLen > std::numeric_limits<uLong>::max())
+        throw SysError(L"zlib error: buffer length exceeds uLong limit");
+    uLongf bufSize = static_cast<uLongf>(trgLen);
     const int rv = ::compress2(static_cast<Bytef*>(trg),       //Bytef* dest
                                &bufSize,                       //uLongf* destLen
                                static_cast<const Bytef*>(src), //const Bytef* source
@@ -63,7 +85,9 @@ size_t zlib_compress(const void* src, size_t srcLen, void* trg, size_t trgLen, i
 
 size_t zlib_decompress(const void* src, size_t srcLen, void* trg, size_t trgLen) //throw SysError
 {
-    uLongf bufSize = static_cast<uLong>(trgLen);
+    if (srcLen > std::numeric_limits<uLong>::max() || trgLen > std::numeric_limits<uLong>::max())
+        throw SysError(L"zlib error: buffer length exceeds uLong limit");
+    uLongf bufSize = static_cast<uLongf>(trgLen);
     const int rv = ::uncompress(static_cast<Bytef*>(trg),       //Bytef* dest
                                 &bufSize,                       //uLongf* destLen
                                 static_cast<const Bytef*>(src), //const Bytef* source
@@ -87,10 +111,10 @@ std::string zen::compress(const std::string_view stream, int level) //throw SysE
     std::string output;
     if (!stream.empty()) //don't dereference iterator into empty container!
     {
-        //save uncompressed stream size for decompression
-        const uint64_t uncompressedSize = stream.size(); //use portable number type!
+        //save uncompressed stream size in portable little-endian order for decompression
+        const uint64_t uncompressedSize = stream.size();
         output.resize(sizeof(uncompressedSize));
-        std::memcpy(output.data(), &uncompressedSize, sizeof(uncompressedSize));
+        writeLe64(output.data(), uncompressedSize);
 
         const size_t bufferEstimate = zlib_compressBound(stream.size()); //upper limit for buffer size, larger than input size!!!
 
@@ -115,15 +139,17 @@ std::string zen::decompress(const std::string_view stream) //throw SysError
     if (!stream.empty()) //don't dereference iterator into empty container!
     {
         //retrieve size of uncompressed data
-        uint64_t uncompressedSize = 0; //use portable number type!
+        uint64_t uncompressedSize = 0;
         if (stream.size() < sizeof(uncompressedSize))
             throw SysError(L"zlib error: stream size < 8");
 
-        std::memcpy(&uncompressedSize, stream.data(), sizeof(uncompressedSize));
+        uncompressedSize = readLe64(stream.data());
 
         //attention: output MUST NOT be empty! Else it will pass a nullptr to zlib_decompress() => Z_STREAM_ERROR although "uncompressedSize == 0"!!!
         if (uncompressedSize == 0) //cannot be 0: compress() directly maps empty -> empty container skipping zlib!
             throw SysError(L"zlib error: uncompressed size == 0");
+        if (uncompressedSize > ZLIB_MAX_DECOMPRESS_BYTES)
+            throw SysError(L"zlib error: uncompressed size exceeds maximum limit");
 
         try
         {
@@ -179,6 +205,8 @@ public:
         if (bytesToRead == 0) //"read() with a count of 0 returns zero" => indistinguishable from end of file! => check!
             throw std::logic_error(std::string(__FILE__) + '[' + numberTo<std::string>(__LINE__) + "] Contract violation!");
 
+        if (bytesToRead > std::numeric_limits<uInt>::max())
+            throw SysError(L"zlib error: read length exceeds uInt limit");
         gzipStream_.next_out  = static_cast<Bytef*>(buffer);
         gzipStream_.avail_out = static_cast<uInt>(bytesToRead);
 
@@ -188,6 +216,8 @@ public:
             if (gzipStream_.avail_in == 0 && !eof_)
             {
                 const size_t bytesRead = tryReadBlock_(bufIn_.data(), blockSize_); //throw X; may return short, only 0 means EOF!
+                if (bytesRead > std::numeric_limits<uInt>::max())
+                    throw SysError(L"zlib error: input block exceeds uInt limit");
                 gzipStream_.next_in  = reinterpret_cast<z_const Bytef*>(bufIn_.data());
                 gzipStream_.avail_in = static_cast<uInt>(bytesRead);
                 if (bytesRead == 0)

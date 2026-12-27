@@ -228,8 +228,11 @@ FilterLifecycleGuard& getFilterGuard()
 void ext::ui_modernizer::install(wxApp& /*app*/, const wxString& /*appDisplayName*/)
 {
 #ifdef _WIN32
-    if (const Zstring portableDir = ext::getPortableConfigDirPath(); !portableDir.empty())
-        ext::win32::installCrashHandler(portableDir);
+    if (ext::isPortableMode())
+    {
+        if (const Zstring portableDir = ext::getPortableConfigDirPath(); !portableDir.empty())
+            ext::win32::installCrashHandler(portableDir);
+    }
 #endif
     auto& guard = getFilterGuard();
     if (!guard.filter)

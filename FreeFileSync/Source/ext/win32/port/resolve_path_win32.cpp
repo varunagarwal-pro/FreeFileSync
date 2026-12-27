@@ -152,8 +152,9 @@ Zstring zen::getResolvedFilePath(const Zstring& pathPhrase)
 
     path = expandVolumeName(path);
 
-    // Strip redundant trailing backslashes (except drive root "C:\")
-    while (path.size() > 3 && path[path.size() - 1] == '\\')
+    // Strip redundant trailing backslashes (except drive roots "C:\" and "\\?\C:\")
+    const size_t minRootLen = (path.size() >= 7 && path.rfind(Zstr("\\\\?\\"), 0) == 0 && path[5] == ':') ? 7 : 3;
+    while (path.size() > minRootLen && path[path.size() - 1] == '\\')
         path.pop_back();
 
     // Resolve relative paths via GetFullPathNameW
@@ -189,6 +190,7 @@ std::vector<Zstring> zen::getPathPhraseAliases(const Zstring& itemPath)
     {
         const Zstring home = getUserHome();
         if (!home.empty() && itemSv.size() >= home.size() &&
+            (itemSv.size() == home.size() || itemSv[home.size()] == '\\') &&
             compareNativePath(Zstring(itemSv.substr(0, home.size())), home) == std::weak_ordering::equivalent)
         {
             aliases.push_back(Zstr("%USERPROFILE%") + Zstring(itemSv.substr(home.size())));

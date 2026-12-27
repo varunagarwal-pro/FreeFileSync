@@ -988,7 +988,7 @@ private:
                 //exclude all files dirs in subfolders => incompatible with STRATEGY_OR!
                 auto onFsItem = [](FileSystemObject& fsObj) { fsObj.setActive(false); };
                 visitFSObjectRecursively(static_cast<ContainerObject&>(folder), onFsItem, onFsItem, onFsItem);
-                return;
+                continue;
             }
 
             recurse(folder);
@@ -1336,7 +1336,8 @@ void copyToAlternateFolderFrom(const std::vector<const FileSystemObject*>& rowsT
 
                 copyItem(targetPath, [&](const std::function<void()>& deleteTargetItem) //throw FileError
                 {
-                    deleteTargetItem(); //throw FileError
+                    if (deleteTargetItem)
+                        deleteTargetItem(); //throw FileError
                     AFS::copySymlink(sourcePath, targetPath, false /*copyFilePermissions*/); //throw FileError
                 });
                 statReporter.reportDelta(1, 0);

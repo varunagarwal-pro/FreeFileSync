@@ -476,6 +476,13 @@ std::string zen::convertPuttyKeyToPkix(const std::string_view keyStream, const s
             throw SysError(L"Missing Argon2 parameter: Argon2-Parallelism");
         argonParallelism = stringTo<uint32_t>(afterFirst(*itLine++, ' ', IfNotFoundReturn::none));
 
+        if (argonParallelism < 1 || argonParallelism > 16)
+            throw SysError(L"Invalid Argon2 parameter: Argon2-Parallelism out of range [1, 16]");
+        if (argonPasses < 1 || argonPasses > 100)
+            throw SysError(L"Invalid Argon2 parameter: Argon2-Passes out of range [1, 100]");
+        if (argonMemory < 8U * argonParallelism || argonMemory > 2U * 1024U * 1024U)
+            throw SysError(L"Invalid Argon2 parameter: Argon2-Memory out of range");
+
         if (!lineStartsWith("Argon2-Salt: "))
             throw SysError(L"Missing Argon2 parameter: Argon2-Salt");
         const std::string_view argonSaltHex = afterFirst(*itLine++, ' ', IfNotFoundReturn::none);
@@ -526,14 +533,20 @@ std::string zen::convertPuttyKeyToPkix(const std::string_view keyStream, const s
         const EVP_CIPHER* const cipher = EVP_aes_256_cbc();
         std::string decryptKey;
         std::string iv;
+        ZEN_ON_SCOPE_EXIT(
+            if (!decryptKey.empty()) ::OPENSSL_cleanse(decryptKey.data(), decryptKey.size());
+            if (!iv.empty())         ::OPENSSL_cleanse(iv.data(), iv.size());
+            if (!macKeyFmt3.empty()) ::OPENSSL_cleanse(macKeyFmt3.data(), macKeyFmt3.size());
+        );
         if (ppkFormat >= 3)
         {
             decryptKey.resize(::EVP_CIPHER_get_key_length(cipher));
             iv        .resize(::EVP_CIPHER_get_iv_length (cipher));
             macKeyFmt3.resize(32);
 
-            const std::string argonBlob = zargon2(argonFlavor, argonMemory, argonPasses, argonParallelism,
-                                                  static_cast<uint32_t>(decryptKey.size() + iv.size() + macKeyFmt3.size()), passphrase, argonSalt);
+            std::string argonBlob = zargon2(argonFlavor, argonMemory, argonPasses, argonParallelism,
+                                            static_cast<uint32_t>(decryptKey.size() + iv.size() + macKeyFmt3.size()), passphrase, argonSalt);
+            ZEN_ON_SCOPE_EXIT(if (!argonBlob.empty()) ::OPENSSL_cleanse(argonBlob.data(), argonBlob.size()));
             MemoryStreamIn streamIn(argonBlob);
             readArray(streamIn, decryptKey.data(), decryptKey.size()); //
             readArray(streamIn, iv        .data(), iv        .size()); //throw SysErrorUnexpectedEos

@@ -9,6 +9,7 @@
 #include "scope_guard.h"
 #include "file_access.h"
 
+    #include <cstring>
     #include <map>
     #include <sys/inotify.h>
     #include <fcntl.h> //fcntl
@@ -122,9 +123,12 @@ std::vector<DirWatcher::Change> DirWatcher::fetchChanges(const std::function<voi
     std::vector<Change> output;
 
     ssize_t bytePos = 0;
-    while (bytePos < bytesRead)
+    while (bytePos >= 0 && static_cast<size_t>(bytesRead - bytePos) >= sizeof(inotify_event))
     {
         inotify_event& evt = reinterpret_cast<inotify_event&>(buf[bytePos]);
+        const size_t remaining = static_cast<size_t>(bytesRead - bytePos) - sizeof(inotify_event);
+        if (evt.len > remaining)
+            break;
 
         if (evt.len != 0) //exclude case: deletion of "self", already reported by parent directory watch
         {
@@ -132,8 +136,8 @@ std::vector<DirWatcher::Change> DirWatcher::fetchChanges(const std::function<voi
             if (it != pimpl_->watchedPaths.end())
             {
                 //Note: evt.len is NOT the size of the evt.name c-string, but the array size including all padding 0 characters!
-                //It may be even 0 in which case evt.name must not be used!
-                const Zstring itemPath = appendPath(it->second, evt.name);
+                const size_t nameLen = ::strnlen(evt.name, evt.len);
+                const Zstring itemPath = appendPath(it->second, std::string_view(evt.name, nameLen));
 
                 if ((evt.mask & IN_CREATE) ||
                     (evt.mask & IN_MOVED_TO))
@@ -148,7 +152,7 @@ std::vector<DirWatcher::Change> DirWatcher::fetchChanges(const std::function<voi
                     output.push_back({ChangeType::remove, itemPath});
             }
         }
-        bytePos += sizeof(inotify_event) + evt.len;
+        bytePos += static_cast<ssize_t>(sizeof(inotify_event) + evt.len);
     }
 
     return output;

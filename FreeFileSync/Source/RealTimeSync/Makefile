@@ -70,7 +70,7 @@ all: ../../Build/Bin/$(exeName)
 
 ../../Build/Bin/$(exeName): $(objFiles)
 	mkdir -p $(dir $@)
-	$(CXX) -o $@ $^ $(LDFLAGS)
+	$(CXX) -flto=auto -o $@ $^ $(LDFLAGS)
 
 $(tmpPath)/ffs/src/rts/%.o : %
 	mkdir -p $(dir $@)

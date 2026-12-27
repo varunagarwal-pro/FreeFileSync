@@ -115,7 +115,7 @@ void smemclr(void* b, size_t n)
 
 void* safemalloc(size_t factor1, size_t factor2, size_t addend)
 {
-    if (factor1 > SIZE_MAX / factor2)
+    if (factor2 != 0 && factor1 > SIZE_MAX / factor2)
         return nullptr;
     size_t product = factor1 * factor2;
 
@@ -671,12 +671,17 @@ static void argon2_internal(uint32_t p, uint32_t T, uint32_t m, uint32_t t,
      * i.e. slice 0 is the whole left quarter of the array, and slice 3 the
      * whole right quarter.
      */
+    if (p == 0 || p > 16 || t == 0 || t > 100 || m < 8U * p || m > 2U * 1024U * 1024U)
+        abort();
+
     size_t SL = m / (4*p); /* segment length: # of 1Kb blocks in a segment */
     size_t q = 4 * SL;     /* width of the array: 4 segments times SL */
     size_t mprime = q * p; /* total size of the array, approximately m */
 
     /* Allocate the memory. */
     struct blk* B = snewn(mprime, struct blk);
+    if (!B)
+        abort();
     memset(B, 0, mprime * sizeof(struct blk));
 
     /*

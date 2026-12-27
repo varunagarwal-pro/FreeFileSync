@@ -339,7 +339,7 @@ DEFINE_NEW_FILE_ERROR(ErrorFileNotExisting)
 uint64_t getLockFileSize(const Zstring& filePath) //throw FileError, ErrorFileNotExisting
 {
 #ifdef _WIN32
-    const std::wstring wPath = utfTo<std::wstring>(filePath);
+    const std::wstring wPath = ffs_win32::toAlwaysExtendedWin32Path(filePath);
     WIN32_FILE_ATTRIBUTE_DATA fad{};
     if (::GetFileAttributesExW(wPath.c_str(), GetFileExInfoStandard, &fad))
     {
@@ -426,15 +426,19 @@ void waitOnDirLock(const Zstring& lockFilePath, const DirLockCallback& notifySta
                 catch (const SysError& e) { throw FileError(replaceCpy(_("Cannot delete file %x."), L"%x", fmtPath(lockFilePath)), e.toString()); }
             }();
 
-            DirLock guardDeletion(*getParentFolderPath(lockFilePath), lockFileName, notifyStatus, cbInterval); //throw FileError
+            const std::optional<Zstring> lockParent = getParentFolderPath(lockFilePath);
+            if (!lockParent)
+                throw FileError(replaceCpy(_("Cannot delete file %x."), L"%x", fmtPath(lockFilePath)), L"Lock file path has no parent directory.");
+
+            DirLock guardDeletion(*lockParent, lockFileName, notifyStatus, cbInterval); //throw FileError
 
             //now that the lock is in place check existence again: meanwhile another process may have deleted and created a new lock!
             std::string currentLockId;
             try { currentLockId = retrieveLockId(lockFilePath); /*throw FileError*/ }
             catch (FileError&) {}
 
-            if (currentLockId != originalLockId)
-                return; //another process has placed a new lock, leave scope: the wait for the old lock is technically over...
+            if (originalLockId.empty() || currentLockId != originalLockId)
+                return; //do not delete an unreadable/newly-created lock whose identity cannot be verified
 
             try
             {

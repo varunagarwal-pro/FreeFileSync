@@ -60,6 +60,27 @@ ALLOWED_ZONE1_PATCHED_FILES = {
     "libcurl/curl_wrap.cpp",
     "libssh2/libssh2_wrap.h",
     "zen/format_unit.cpp",
+    # Round-4 remediation & security/robustness Zone-2 patches (0017-0019)
+    "FreeFileSync/Source/RealTimeSync/tray_menu.cpp",
+    "FreeFileSync/Source/afs/abstract.cpp",
+    "FreeFileSync/Source/base/algorithm.cpp",
+    "FreeFileSync/Source/base/cmp_filetime.h",
+    "FreeFileSync/Source/base/db_file.cpp",
+    "FreeFileSync/Source/base/db_file.h",
+    "FreeFileSync/Source/base/status_handler_impl.h",
+    "FreeFileSync/Source/base/versioning.cpp",
+    "FreeFileSync/Source/base/versioning.h",
+    "FreeFileSync/Source/localization.cpp",
+    "FreeFileSync/Source/parse_plural.h",
+    "FreeFileSync/Source/ui/cfg_grid.cpp",
+    "wx+/image_resources.cpp",
+    "zen/dir_watcher.cpp",
+    "zen/http.cpp",
+    "zen/json.h",
+    "zen/open_ssl.cpp",
+    "zen/process_exec.cpp",
+    "zen/zlib_wrap.cpp",
+    "zenXml/zenxml/parser.h",
 }
 
 ALLOWED_ZONE4_REPLACED_RESOURCES = {
@@ -80,6 +101,8 @@ SOVEREIGN_PREFIXES = (
     "LICENSE-AGPLv3.txt",
     ".gitattributes",
     ".gitignore",
+    "CODE_SIGNING_POLICY.md",
+    "kickoff.md",
     "varun.txt",
     "FreeFileSync/Build/Resources/Animal.dat",
 )

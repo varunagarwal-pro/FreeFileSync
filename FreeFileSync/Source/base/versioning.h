@@ -6,6 +6,7 @@
 #pragma once
 
 #include <functional>
+#include <mutex>
 #include <zen/time.h>
 #include <zen/file_error.h>
 #include "structures.h"
@@ -79,6 +80,7 @@ private:
 
     AbstractPath generateVersionedPath(const Zstring& relativePath) const;
 
+    mutable std::mutex mutex_; // Guards concurrent revision* calls when syncThreads > 1
     const AbstractPath versioningFolderPath_;
     const VersioningStyle versioningStyle_;
     const time_t syncStartTime_;

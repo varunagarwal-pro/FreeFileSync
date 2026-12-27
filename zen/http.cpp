@@ -246,10 +246,12 @@ std::unique_ptr<HttpInputStream::Impl> sendHttpRequestImpl(const Zstring& url,
                                                            const Zstring& caCertFilePath /*optional: enable certificate validation*/) //throw SysError, X
 {
     Zstring urlRed = url;
+    const std::string* activePostBuf = postBuf;
+    const std::string* activeContentType = contentType;
     //"A user agent should not automatically redirect a request more than five times, since such redirections usually indicate an infinite loop."
     for (int redirects = 0; redirects < 6; ++redirects)
     {
-        auto response = std::make_unique<HttpInputStream::Impl>(urlRed, postBuf, contentType, onPostBytesSent, false /*disableGetCache*/,
+        auto response = std::make_unique<HttpInputStream::Impl>(urlRed, activePostBuf, activeContentType, onPostBytesSent, false /*disableGetCache*/,
                                                                 userAgent, caCertFilePath); //throw SysError, X
 
         //https://en.wikipedia.org/wiki/List_of_HTTP_status_codes#3xx_Redirection
@@ -260,7 +262,15 @@ std::unique_ptr<HttpInputStream::Impl> sendHttpRequestImpl(const Zstring& url,
             if (!value || value->empty())
                 throw SysError(L"Unresolvable redirect. No target Location.");
 
-            urlRed = utfTo<Zstring>(*value);
+            const Zstring nextUrl = utfTo<Zstring>(*value);
+            if (startsWithAsciiNoCase(urlRed, "https://") && startsWithAsciiNoCase(nextUrl, "http://"))
+                throw SysError(L"Refusing insecure HTTPS-to-HTTP redirect.");
+            if (httpStatus == 303)
+            {
+                activePostBuf = nullptr;
+                activeContentType = nullptr;
+            }
+            urlRed = nextUrl;
         }
         else
         {

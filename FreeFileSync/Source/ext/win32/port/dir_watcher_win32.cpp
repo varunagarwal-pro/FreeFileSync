@@ -64,6 +64,8 @@ struct DirWatcher::Impl
     void armWatch(const Zstring& dirPath)
     {
         ::ResetEvent(hEvent);
+        ovl = {};
+        ovl.hEvent = hEvent;
         const DWORD notifyFilter = FILE_NOTIFY_CHANGE_FILE_NAME |
                                    FILE_NOTIFY_CHANGE_DIR_NAME  |
                                    FILE_NOTIFY_CHANGE_SIZE      |
@@ -140,9 +142,13 @@ std::vector<DirWatcher::Change> DirWatcher::fetchChanges(const std::function<voi
     if (bytesTransferred > 0)
     {
         const BYTE* ptr = pimpl_->buffer.data();
-        for (;;)
+        const BYTE* end = ptr + bytesTransferred;
+        while (static_cast<size_t>(end - ptr) >= sizeof(FILE_NOTIFY_INFORMATION))
         {
             const auto* info = reinterpret_cast<const FILE_NOTIFY_INFORMATION*>(ptr);
+            const size_t maxNameBytes = static_cast<size_t>(end - reinterpret_cast<const BYTE*>(info->FileName));
+            if (info->FileNameLength > maxNameBytes)
+                break;
             const std::wstring_view relW(info->FileName, info->FileNameLength / sizeof(wchar_t));
             const Zstring fullPath = appendPath(baseDirPath_, ffs_win32::wideToZstring(relW));
 
@@ -163,7 +169,7 @@ std::vector<DirWatcher::Change> DirWatcher::fetchChanges(const std::function<voi
             }
             changes.push_back({ct, fullPath});
 
-            if (info->NextEntryOffset == 0)
+            if (info->NextEntryOffset == 0 || info->NextEntryOffset > static_cast<size_t>(end - ptr))
                 break;
             ptr += info->NextEntryOffset;
         }
